@@ -53,7 +53,7 @@ import {
 } from '../components/sider/mobileSiderState.js'
 import { MobileSider, Sider } from '../components/sider/Sider.js'
 import { Modal } from '../components/base/Modal.js'
-import { useRelay, type RelayServer } from '../services/relay.js'
+import { useRelay, syncServer, type RelayServer } from '../services/relay.js'
 import { hasRemoteChanges, syncAllRelays, syncWithRelay } from '../services/relaySync.js'
 import styles from './App.module.css'
 
@@ -385,8 +385,9 @@ export const App = () => {
     if (!ready || !disclaimerAccepted) {
       return
     }
-    const servers = useRelay.getState().servers
-    if (servers.length === 0) {
+    // 只在「同步服务器」上做启动检查与同步，其它中继只做接口分流
+    const server = syncServer()
+    if (!server) {
       return
     }
     if (useRelay.getState().alwaysSync) {
@@ -400,15 +401,9 @@ export const App = () => {
     }
     let cancelled = false
     void (async () => {
-      for (const server of servers) {
-        if (cancelled) {
-          return
-        }
-        if (await hasRemoteChanges(server)) {
-          if (!cancelled) {
-            setSyncAsk(server)
-          }
-          return
+      if (await hasRemoteChanges(server)) {
+        if (!cancelled) {
+          setSyncAsk(server)
         }
       }
     })()

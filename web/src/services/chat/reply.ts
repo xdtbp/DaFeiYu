@@ -305,7 +305,9 @@ export const toRequestMessages = (
   question: UserMessage,
   prefix?: AssistantMessage,
   thinking = prefix?.thinking ?? false,
-  latestReminder?: string
+  latestReminder?: string,
+  /** 每条 user 消息在最终 messages 里的下标 + 它的附件；服务端抄写时按此回填归档 id */
+  onUserFiles?: (index: number, files: UserMessage['files']) => void
 ): MessageParam[] => {
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
@@ -322,9 +324,11 @@ export const toRequestMessages = (
       continue
     }
     appendReminder(reply.latestReminder)
+    onUserFiles?.(messages.length, user.files)
     messages.push(toUserParam(user), toAssistantParam(reply))
   }
   appendReminder(latestReminder)
+  onUserFiles?.(messages.length, question.files)
   messages.push(toUserParam(question))
   if (prefix?.prefix) {
     const assistant = toAssistantParam(prefix, true, thinking)

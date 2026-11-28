@@ -269,3 +269,96 @@ export const reportStorageError = (action: string) => (error: unknown) => {
   // eslint-disable-next-line no-console
   console.error(`[storage] ${action} failed`, error)
 }
+
+/** 存储占用：会话正文、本地独有的附件、可从服务器重下的附件 */
+export type StorageUsage = {
+  /** 会话正文与索引的字节数（UTF-8） */
+  sessions: number
+  /** 清掉就找不回来的附件（会话里没有归档 id） */
+  localFiles: number
+  /** 从服务器拉下来、清掉还能重下的附件 */
+  cachedFiles: number
+  sessionCount: number
+  fileCount: number
+}
+
+/** 收集「没有归档 id」的附件：这些只有本地一份，清缓存时必须保留 */
+const collectLocalOnlyFileIds = async (): Promise<Set<string>> => {
+  const db = await getDB()
+  const keep = new Set<string>()
+  for (const session of await db.getAll('sessions')) {
+    for (const message of session.messages) {
+      if (message.role !== 'user') {
+        continue
+      }
+      for (const file of message.files) {
+        if (!file.storageId) {
+          keep.add(file.id)
+        }
+      }
+    }
+  }
+  return keep
+}
+
+export const estimateStorage = async (): Promise<StorageUsage> => {
+  const db = await getDB()
+  const encoder = new TextEncoder()
+  const sessions = await db.getAll('sessions')
+  let sessionsBytes = 0
+  for (const session of sessions) {
+    sessionsBytes += encoder.encode(JSON.stringify(session)).length
+  }
+  sessionsBytes += encoder.encode(JSON.stringify(await db.getAll('sessionSummaries'))).length
+
+  const keep = await collectLocalOnlyFileIds()
+  const files = await db.getAll('files')
+  let localFiles = 0
+  let cachedFiles = 0
+  for (const file of files) {
+    if (keep.has(file.id)) {
+      localFiles += file.blob.size
+    } else {
+      cachedFiles += file.blob.size
+    }
+  }
+  return {
+    sessions: sessionsBytes,
+    localFiles,
+    cachedFiles,
+    sessionCount: sessions.length,
+    fileCount: files.length,
+  }
+}
+
+/** 清缓存：只删能重新取回的附件，本地独有的原件保留 */
+export const clearCachedFiles = async (): Promise<{ removed: number; bytes: number }> => {
+  const db = await getDB()
+  const keep = await collectLocalOnlyFileIds()
+  const files = await db.getAll('files')
+  let removed = 0
+  let bytes = 0
+  const tx = db.transaction('files', 'readwrite')
+  for (const file of files) {
+    if (keep.has(file.id)) {
+      continue
+    }
+    await tx.store.delete(file.id)
+    removed += 1
+    bytes += file.blob.size
+  }
+  await tx.done
+  return { removed, bytes }
+}
+
+/** 清除本地保存的聊天记录（不碰服务器，下次同步会重新拉回） */
+export const clearLocalChatData = async (): Promise<void> => {
+  const db = await getDB()
+  await Promise.all([
+    db.clear('sessions'),
+    db.clear('sessionSummaries'),
+    db.clear('files'),
+    db.clear('filesStaging'),
+    db.clear('sessionsStaging'),
+  ])
+}

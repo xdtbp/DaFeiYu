@@ -1,6 +1,6 @@
 import { useAccount } from '../account.js'
 import { useSettings } from '../settings.js'
-import { ensureRelayToken, normalizeUrl, relayFor, relayKey, useRelay, type ApiKind } from '../relay.js'
+import { ensureRelayToken, isKindDisabled, normalizeUrl, relayFor, relayKey, type ApiKind } from '../relay.js'
 
 /**
  * 官方接口的鉴权头。
@@ -33,7 +33,7 @@ export const resolveAuth = async (
   beta = false
 ): Promise<{ base: string | null; headers: Record<string, string> }> => {
   // 用户把这路接口关掉了：直接拒绝，不要偷偷回落到别的通道
-  if (useRelay.getState().routes[kind].target === 'disabled') {
+  if (isKindDisabled(kind)) {
     throw new Error('此接口已被禁用')
   }
   const relay = relayFor(kind)
@@ -74,7 +74,7 @@ export const resolveAuth = async (
 
 /** Anthropic 兼容接口（messages / files）的鉴权头（同步版，供不支持异步的调用点使用） */
 export const messageAuthHeaders = (apiKey: string, beta: boolean): Record<string, string> => {
-  if (useRelay.getState().routes.chat.target === 'disabled') {
+  if (isKindDisabled('chat')) {
     throw new Error('此接口已被禁用')
   }
   const headers: Record<string, string> = {}

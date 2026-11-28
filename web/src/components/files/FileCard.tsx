@@ -14,6 +14,7 @@ import styles from './FileCard.module.css'
 export const FileCard = ({
   name,
   size,
+  nodeRef,
   status = 'done',
   error,
   onRetry,
@@ -22,6 +23,8 @@ export const FileCard = ({
 }: {
   name: string
   size: number
+  /** 交给附件懒加载观察器，元素进入视口才去取原件地址 */
+  nodeRef?: (node: HTMLDivElement | null) => void
   status?: 'uploading' | 'done' | 'error'
   error?: string
   onRetry?: () => void
@@ -45,6 +48,7 @@ export const FileCard = ({
   const onClick = status === 'error' ? onRetry : status === 'done' ? onOpen : undefined
   return (
     <div
+      ref={nodeRef}
       className={clsx(
         styles.card,
         onRemove && styles.editable,

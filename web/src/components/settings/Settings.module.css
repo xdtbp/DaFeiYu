@@ -1317,3 +1317,239 @@
   width: 100%;
   justify-content: space-between;
 }
+
+/* 存储占用：总览环形图 + 三项条形 */
+.storageOverview {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+
+.storageDial {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  flex: 0 0 auto;
+}
+
+.storageDial svg {
+  width: 96px;
+  height: 96px;
+  transform: rotate(-90deg);
+}
+
+.storageDialTrack,
+.storageDialLocal,
+.storageDialServer,
+.storageDialCache {
+  fill: none;
+  stroke-width: 10;
+  stroke-linecap: round;
+}
+
+.storageDialTrack {
+  stroke: var(--dsw-alias-border-l2);
+}
+
+.storageDialLocal {
+  stroke: var(--dsw-alias-brand-primary);
+  transition: stroke-dasharray 0.4s var(--ds-ease-in-out);
+}
+
+.storageDialServer {
+  stroke: #f2a03d;
+  transition: stroke-dasharray 0.4s var(--ds-ease-in-out);
+}
+
+.storageDialCache {
+  stroke: var(--dsw-alias-label-tertiary);
+  opacity: 0.8;
+  transition: stroke-dasharray 0.4s var(--ds-ease-in-out);
+}
+
+.storageDialCache {
+  stroke: var(--dsw-alias-label-tertiary);
+  opacity: 0.8;
+  transition: stroke-dasharray 0.4s var(--ds-ease-in-out);
+}
+
+.storageDialText {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.storageDialText strong {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.storageDialText span {
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.storageLegend {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.storageLegendRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.storageLegendRow b {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.storageLegendRow i {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  flex: 0 0 auto;
+}
+
+.dotLocal {
+  background: var(--dsw-alias-brand-primary);
+}
+
+.dotServer {
+  background: #f2a03d;
+}
+
+.dotCache {
+  background: var(--dsw-alias-label-tertiary);
+  opacity: 0.8;
+}
+
+.storageSection {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+
+.storageHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.storageHead strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.storageSub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.storageMetric {
+  margin-top: 14px;
+}
+
+.storageMetricHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.storageMetricHead b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.storageBar {
+  margin-top: 10px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-border-l2);
+  overflow: hidden;
+}
+
+.storageBarFill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.4s var(--ds-ease-in-out);
+}
+
+.storageBar_brand {
+  background: var(--dsw-alias-brand-primary);
+}
+
+.storageBar_server {
+  background: #f2a03d;
+}
+
+.storageBar_cache {
+  background: var(--dsw-alias-label-tertiary);
+  opacity: 0.8;
+}
+
+.storageAction {
+  margin-top: 12px;
+  width: 100%;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.storageAction:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.storageAction:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.storageAction span {
+  font-size: 13px;
+  color: var(--dsw-alias-brand-text);
+}
+
+.storageActionDanger {
+  color: var(--dsw-alias-state-error-primary);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 30%, transparent);
+}
+
+.storageActionDanger span {
+  color: var(--dsw-alias-state-error-primary);
+}

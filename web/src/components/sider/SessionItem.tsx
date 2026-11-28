@@ -9,10 +9,13 @@ import {
   IconSelectAllOutline16,
   IconTrashOutline16,
 } from '../base/icons.js'
-import { renameSession, selectSession } from '../../services/chat/store.js'
+import { renameSession, selectSession, undoRemoveSession } from '../../services/chat/store.js'
 import { isPinned, togglePinned, usePinnedSessions } from '../../services/chat/pins.js'
+import { usePendingDelete } from '../../services/chat/pendingDelete.js'
 import type { SessionSummary } from '../../services/chat/types.js'
 import { IconButton } from '../base/IconButton.js'
+import { Hint } from '../base/Hint.js'
+import { IconUndoOutline20 } from '../base/icons-extra.js'
 import { Menu } from '../base/Menu.js'
 import { closeMobileSider } from './mobileSiderState.js'
 import styles from './SessionItem.module.css'
@@ -40,6 +43,8 @@ export const SessionItem = memo(function SessionItem({
   const [editing, setEditing] = useState(false)
   // 订阅置顶列表，菜单里的「置顶 / 取消置顶」文案跟着变
   usePinnedSessions((state) => state.pinned)
+  // 离线删除：标题加删除线并说明原因，菜单里换成「撤销删除」
+  const pendingDelete = usePendingDelete((state) => state.ids.includes(session.id))
   const pinned = isPinned(session.id)
   const displayTitle = session.title || t('untitledChat')
 
@@ -95,7 +100,10 @@ export const SessionItem = memo(function SessionItem({
           {selected ? <IconCheckOutline16 /> : null}
         </span>
       ) : null}
-      <div className={styles.title}>{displayTitle}</div>
+      <div className={clsx(styles.title, pendingDelete && styles.titlePending)}>
+        <span className={styles.titleText}>{displayTitle}</span>
+        {pendingDelete ? <Hint text={t('syncOfflinePending')} /> : null}
+      </div>
       {selectionMode ? null : (
         <div className={styles.action} onClick={(event) => event.stopPropagation()}>
           <Menu
@@ -118,13 +126,21 @@ export const SessionItem = memo(function SessionItem({
                 icon: <IconPinOutline16 />,
                 onSelect: () => togglePinned(session.id),
               },
-              {
-                key: 'delete',
-                label: t('delete'),
-                icon: <IconTrashOutline16 />,
-                danger: true,
-                onSelect: () => onDelete(session.id),
-              },
+              // 待删除的会话不提供「再删一次」，只给撤销
+              pendingDelete
+                ? {
+                    key: 'undo-delete',
+                    label: t('sessionMenuUndoDelete'),
+                    icon: <IconUndoOutline20 />,
+                    onSelect: () => undoRemoveSession(session.id),
+                  }
+                : {
+                    key: 'delete',
+                    label: t('delete'),
+                    icon: <IconTrashOutline16 />,
+                    danger: true,
+                    onSelect: () => onDelete(session.id),
+                  },
             ]}
           >
             {({ toggle }) => (

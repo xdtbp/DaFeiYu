@@ -1,8 +1,8 @@
 import clsx from 'clsx'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import { useUploads } from '../../services/attachments.js'
-import { loadFile } from '../../services/chat/db.js'
+import { loadFile, saveFiles } from '../../services/chat/db.js'
 import { resolveStorageUrl } from '../../services/relayFiles.js'
 import type { FileAttachment } from '../../services/chat/types.js'
 import { IconPhotoErrorFill20, IconRefreshOutline16 } from '../base/icons.js'
@@ -14,10 +14,13 @@ import styles from './MessageFile.module.css'
  * 原件地址：优先用 IndexedDB 的本地副本，本地没有（换设备 / 清缓存）时
  * 用中继归档换一张票据地址。undefined 表示加载中，null 表示确实取不到。
  */
-const useFileUrl = (id: string, storageId?: string | null) => {
+const useFileUrl = (id: string, storageId?: string | null, active = true) => {
   const [fileUrl, setFileUrl] = useState<{ key: string; url: string | null } | null>(null)
   const key = `${id}:${storageId ?? ''}`
   useEffect(() => {
+    if (!active) {
+      return
+    }
     let objectUrl: string | null = null
     let cancelled = false
     void loadFile(id).then(async (blob) => {
@@ -30,6 +33,25 @@ const useFileUrl = (id: string, storageId?: string | null) => {
         return
       }
       const remote = storageId ? await resolveStorageUrl(storageId) : null
+      if (remote) {
+        // 直接用票据地址做 <img src> 在 WebView 里会失败（fetch 却正常），
+        // 先取回 blob 再用 object URL 显示，顺便缓存一份，避免下次重复下载
+        try {
+          const response = await fetch(remote)
+          if (response.ok) {
+            const blob = await response.blob()
+            if (cancelled) {
+              return
+            }
+            objectUrl = URL.createObjectURL(blob)
+            setFileUrl({ key, url: objectUrl })
+            await saveFiles([{ id, blob }]).catch(() => undefined)
+            return
+          }
+        } catch {
+          // 取不回原件就退回票据地址，某些环境仍能直接显示
+        }
+      }
       if (!cancelled) {
         setFileUrl({ key, url: remote })
       }
@@ -40,8 +62,39 @@ const useFileUrl = (id: string, storageId?: string | null) => {
         URL.revokeObjectURL(objectUrl)
       }
     }
-  }, [id, storageId, key])
+  }, [id, storageId, key, active])
   return fileUrl?.key === key ? fileUrl.url : undefined
+}
+
+/**
+ * 附件进入视口附近才开始加载原件地址。
+ * 服务器优先模式下从服务器拉回的会话可能带几十个附件，全部签票据会浪费带宽。
+ */
+const useInViewport = (rootMargin = '240px') => {
+  const [node, setNodeState] = useState<HTMLElement | null>(null)
+  const [visible, setVisible] = useState(false)
+  const setNode = useCallback((element: HTMLElement | null) => setNodeState(element), [])
+  useEffect(() => {
+    if (!node || visible) {
+      return
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [node, visible, rootMargin])
+  return { setNode, visible }
 }
 
 /** blob 转 base64，交给原生用系统应用打开 */
@@ -102,7 +155,8 @@ export const MessageFile = ({
   onRetry: (() => void) | null
 }) => {
   const t = useTranslate()
-  const url = useFileUrl(file.id, file.storageId)
+  const { setNode, visible } = useInViewport()
+  const url = useFileUrl(file.id, file.storageId, visible)
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const upload = useUploadState(file)
   const uploading = upload?.status === 'uploading'
@@ -126,7 +180,7 @@ export const MessageFile = ({
     // 上传中：本地原件已在 IndexedDB，先垫在蒙层下显示，避免只有一块灰色占位
     if (uploading) {
       return (
-        <div className={clsx(styles.image, styles.imageThumb)} title={file.name}>
+        <div ref={setNode} className={clsx(styles.image, styles.imageThumb)} title={file.name}>
           {preview}
           <div className={styles.overlay}>
             <span className={styles.spinner} />
@@ -145,6 +199,7 @@ export const MessageFile = ({
     if (failed && !retry) {
       return (
         <div
+          ref={setNode}
           className={clsx(styles.image, styles.imageThumb)}
           title={errorText}
           aria-label={errorText}
@@ -165,6 +220,7 @@ export const MessageFile = ({
       return (
         <Tooltip content={retryLabel}>
           <button
+            ref={setNode}
             type="button"
             className={clsx(styles.image, styles.imageThumb, styles.retryImage)}
             aria-label={retryLabel}
@@ -183,6 +239,7 @@ export const MessageFile = ({
     // 正常态：点击进入全屏预览（由 App 的全局图片点击监听接管，这里阻止 blob 导航）
     return url ? (
       <a
+        ref={setNode}
         className={clsx(styles.image, styles.imageThumb)}
         href={url}
         title={file.name}
@@ -193,7 +250,7 @@ export const MessageFile = ({
       </a>
     ) : (
       // 原件还没加载出来（极短暂）
-      <div className={styles.image} />
+      <div ref={setNode} className={styles.image} />
     )
   }
 
@@ -204,6 +261,7 @@ export const MessageFile = ({
       status={uploading ? 'uploading' : failed ? 'error' : 'done'}
       error={errorText}
       onRetry={retry ?? undefined}
+      nodeRef={setNode}
       onOpen={url && !upload ? () => void openMessageFile(file, url) : undefined}
     />
   )

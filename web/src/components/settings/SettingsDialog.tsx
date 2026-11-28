@@ -52,9 +52,10 @@ import { ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
 import { BalanceCard } from './BalanceCard.js'
 import { useLocalProfile, readAvatar } from '../../services/localProfile.js'
 import { RelayEditPage, RelayListPage, RoutesPage, SubPage } from './RelayPages.js'
+import { StoragePage } from './StoragePage.js'
 import { ChatImageCompressPage, ImageCompressPage } from './CompressPages.js'
 import { useImageCompress } from '../../services/imageCompress.js'
-import { useRelay } from '../../services/relay.js'
+import { useRelay, SYNC_DISABLED } from '../../services/relay.js'
 import {
   IconSettingBolt,
   IconSettingCompress,
@@ -242,7 +243,16 @@ const SettingsContent = () => {
               <CompressSetting onOpen={() => pushSettingsPage({ key: 'image-compress' })} />
               <ChatCompressSetting onOpen={() => pushSettingsPage({ key: 'chat-compress' })} />
               <RelaySetting onOpen={() => pushSettingsPage({ key: 'relay' })} />
+              <SyncServerSetting />
+              <ServerModeSetting />
               <AlwaysSyncSetting />
+              <SettingCell
+                icon={<IconSettingSliders />}
+                label={t('settingsStorageUsage')}
+                status={null}
+                action={<SubPageLink />}
+                onClick={() => pushSettingsPage({ key: 'storage' })}
+              />
               <SettingCell
                 icon={<IconTrashOutline16 />}
                 label={t('deleteAllSessions')}
@@ -338,6 +348,11 @@ const SettingsContent = () => {
                   <LocalProfileEditor />
                   <LocationSetting />
                 </SubPage>
+              )
+            }
+            if (page.key === 'storage') {
+              return (
+                <StoragePage key="storage" onBack={popSettingsPage} closing={closing} zIndex={zIndex} />
               )
             }
             if (page.key === 'relay') {
@@ -1229,6 +1244,71 @@ const AlwaysSyncSetting = () => {
         >
           <span className={styles.switchKnob} />
         </button>
+      }
+    />
+  )
+}
+
+/** 数据管理 → 同步服务器：从已配置的中继里选一台，默认第一台；可选「禁用」关闭同步 */
+/** 数据管理 → 服务器优先：只同步标题、正文按需拉、搜索交给服务器 */
+const ServerModeSetting = () => {
+  const t = useTranslate()
+  const servers = useRelay((state) => state.servers)
+  const syncServerId = useRelay((state) => state.syncServerId)
+  const serverMode = useRelay((state) => state.serverMode)
+  const setServerMode = useRelay((state) => state.setServerMode)
+  if (servers.length === 0 || syncServerId === SYNC_DISABLED) {
+    return null
+  }
+  return (
+    <SettingCell
+      icon={<IconSettingSync />}
+      label={t('settingsServerMode')}
+      status={null}
+      description={t('settingsServerModeDesc')}
+      action={
+        <button
+          type="button"
+          role="switch"
+          aria-checked={serverMode}
+          aria-label={t('settingsServerMode')}
+          className={clsx(styles.switch, serverMode && styles.switchOn)}
+          onClick={() => setServerMode(!serverMode)}
+        >
+          <span className={styles.switchKnob} />
+        </button>
+      }
+    />
+  )
+}
+
+const SyncServerSetting = () => {
+  const t = useTranslate()
+  const servers = useRelay((state) => state.servers)
+  const syncServerId = useRelay((state) => state.syncServerId)
+  const setSyncServer = useRelay((state) => state.setSyncServer)
+  if (servers.length === 0) {
+    return null
+  }
+  // 未显式选择时与 syncServer() 保持一致：用配置里的第一台
+  const active = servers.find((server) => server.id === syncServerId) ?? servers[0]
+  const options = [
+    ...servers.map((server) => ({ value: server.id, label: server.name })),
+    { value: SYNC_DISABLED, label: t('relayTargetDisabled') },
+  ]
+  return (
+    <SettingCell
+      icon={<IconSettingSync />}
+      label={t('settingsSyncServer')}
+      status={null}
+      description={t('settingsSyncServerDesc')}
+      action={
+        <Select
+          ariaLabel={t('settingsSyncServer')}
+          value={syncServerId === SYNC_DISABLED ? SYNC_DISABLED : active.id}
+          options={options}
+          onChange={(id) => setSyncServer(id)}
+        />
       }
     />
   )

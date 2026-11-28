@@ -19,6 +19,7 @@ import { ImageEditor } from './ImageEditor.js'
 import { pushBackHandler } from '../../services/backStack.js'
 import { setSearch, setThinking, useSettings } from '../../services/settings.js'
 import { useIsMobile } from '../../app/viewport.js'
+import { useRelay } from '../../services/relay.js'
 import { sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
   addDraftFiles,
@@ -66,6 +67,13 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
   const search = useSettings((state) => state.search)
+  // 网页搜索接口被禁用时，按钮保留但不可用；已开启的搜索自动关掉
+  const searchDisabled = useRelay((state) => state.routes.search.target === 'disabled')
+  useEffect(() => {
+    if (searchDisabled && search) {
+      setSearch(false)
+    }
+  }, [searchDisabled, search])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const galleryInputRef = useRef<HTMLInputElement>(null)
@@ -404,13 +412,20 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
             </button>
           </Tooltip>
-          <Tooltip content={t('deactivatedSearchTooltip')}>
+          <Tooltip content={searchDisabled ? t('searchDisabledTip') : t('deactivatedSearchTooltip')}>
             <button
               type="button"
-              className={clsx(styles.toggle, search && styles.selected)}
+              className={clsx(styles.toggle, search && styles.selected, searchDisabled && styles.toggleDisabled)}
               aria-label={t('search')}
               aria-pressed={search}
-              onClick={() => setSearch(!search)}
+              aria-disabled={searchDisabled}
+              onClick={() => {
+                if (searchDisabled) {
+                  showToast({ key: 'searchDisabledTip' })
+                  return
+                }
+                setSearch(!search)
+              }}
             >
               <IconGlobeLanguageOutline14 />
               <span className={styles.toggleLabel}>{t('search')}</span>

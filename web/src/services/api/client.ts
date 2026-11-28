@@ -252,7 +252,11 @@ export async function* streamMessage(
   signal: AbortSignal,
   /** 传了才启用续推（配合 streamId） */
   control?: StreamControl,
-  streamId?: string
+  streamId?: string,
+  /** 走中继时带上会话 id，服务端据此抄写聊天记录（capabilities.chatMirror） */
+  relaySessionId?: string,
+  /** 消息下标 → 该消息附件的归档 id；服务端抄写时回填，不转发上游 */
+  attachmentMap?: Record<string, string[]>
 ): AsyncGenerator<MessageStreamEvent> {
   const started = Date.now()
   log.info('sse', '发起流式请求', describeMessageRequest(body))
@@ -261,7 +265,18 @@ export async function* streamMessage(
   const searchable = body.tools?.some((tool) => tool.name === 'deepseek_web_search') ?? false
   const kind = relayFor('chat') ? 'chat' : searchable ? 'search' : 'chat'
   const auth = await resolveAuth(kind, apiKey, 'anthropic', hasFile(body))
-  const url = `${auth.base ?? API_ORIGIN}${ANTHROPIC_PATH}/messages`
+  // 会话 id 走 query 而不是自定义头：自定义头会触发 CORS 预检，
+  // 服务端 allow-headers 没列它时整个请求会被浏览器拦掉（表现为 Failed to fetch）
+  const query = new URLSearchParams()
+  if (auth.base && relaySessionId) {
+    query.set('session_id', relaySessionId)
+  }
+  // 附件归档 id 也走 query：自定义头会触发 CORS 预检，历史上把请求打挂过
+  if (auth.base && attachmentMap && Object.keys(attachmentMap).length > 0) {
+    query.set('files', JSON.stringify(attachmentMap))
+  }
+  const queryString = query.toString()
+  const url = `${auth.base ?? API_ORIGIN}${ANTHROPIC_PATH}/messages${queryString ? `?${queryString}` : ''}`
   const resumeHeaders: Record<string, string> =
     auth.base && streamId && !resumeBlocked.has(auth.base)
       ? {

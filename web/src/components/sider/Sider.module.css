@@ -697,6 +697,9 @@
   /* 半径 14 的周长 ≈ 88；--p 由触摸距离实时写入 */
   stroke-dasharray: 88;
   stroke-dashoffset: calc(88 - 88 * var(--p));
+  /* SVG 元素默认绕坐标原点（左上角）旋转，必须按自身边界框取圆心，否则转起来会甩出圆外 */
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
 /* 刷新中：圆环变成不定长弧并持续旋转 */
@@ -707,11 +710,11 @@
 
 @keyframes pullSpin {
   from {
-    transform: rotate(-90deg);
+    transform: rotate(0deg);
   }
 
   to {
-    transform: rotate(270deg);
+    transform: rotate(360deg);
   }
 }
 

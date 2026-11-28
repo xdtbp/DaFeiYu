@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import { useTranslate } from '../../i18n/index.js'
 import {
   findServer,
+  modelRoute,
   normalizeUrl,
   relayKey,
   testRelay,
@@ -318,15 +319,35 @@ export const RoutesPage = ({
   const routes = useRelay((state) => state.routes)
   const servers = useRelay((state) => state.servers)
   const setRoute = useRelay((state) => state.setRoute)
+  const followChatRoute = useRelay((state) => state.followChatRoute)
+  const setFollowChatRoute = useRelay((state) => state.setFollowChatRoute)
   const signedIn = useAccount((state) => state.status === 'signed-in')
   const apiKey = useSettings((state) => state.apiKey)
+  // 订阅模型出口的两项设置：它们变了，这一页显示的「跟随值」也要跟着变
+  useSettings((state) => state.chatRelayId)
+  useSettings((state) => state.authRoute)
+  const modelChoice = modelRoute()
+  const modelValue = modelChoice.target === 'relay' ? `relay:${modelChoice.relayId}` : modelChoice.target
+  const modelLabel =
+    modelChoice.target === 'relay'
+      ? findServer(modelChoice.relayId)?.name || findServer(modelChoice.relayId)?.url || 'relay'
+      : modelChoice.target === 'apikey'
+        ? t('relayTargetApikey')
+        : modelChoice.target === 'disabled'
+          ? t('relayTargetDisabled')
+          : t('relayTargetAccount')
   // 只列出当前真的能用的出口：没登录就没有「账户」，没 Key 就没有「API」
-  const available = [
+  const baseAvailable = [
     ...(signedIn ? [{ value: 'account', label: t('relayTargetAccount') }] : []),
     ...(apiKey ? [{ value: 'apikey', label: t('relayTargetApikey') }] : []),
     ...servers.map((server) => ({ value: `relay:${server.id}`, label: server.name || server.url })),
     { value: 'disabled', label: t('relayTargetDisabled') },
   ]
+  // 跟随模型时，模型出口可能不在可用列表里（例如未登录但模型配的是账号），补一项免得下拉显示空白
+  const available =
+    followChatRoute && !baseAvailable.some((option) => option.value === modelValue)
+      ? [{ value: modelValue, label: modelLabel }, ...baseAvailable]
+      : baseAvailable
 
   const valueOf = (choice: RouteChoice) =>
     choice.target === 'relay' ? `relay:${choice.relayId}` : choice.target
@@ -348,15 +369,36 @@ export const RoutesPage = ({
     setRoute(kind, { target: available[0]?.value === 'account' ? 'account' : 'apikey', relayId: null })
   }
   useEffect(() => {
+    if (followChatRoute) {
+      return
+    }
     for (const kind of Object.keys(KIND_LABEL) as Exclude<ApiKind, 'chat'>[]) {
       fallback(kind)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [available.length])
+  }, [available.length, followChatRoute])
 
   return (
     <SubPage title={t('relayRoutesTitle')} onBack={onBack} closing={closing} zIndex={zIndex}>
       <div className={styles.subPageList}>
+        <div className={styles.relayRouteRow}>
+          <div className={styles.relayRouteText}>
+            <div className={styles.label}>
+              {t('relayFollowModel')}
+              <Hint text={t('relayFollowModelHint')} />
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={followChatRoute}
+            aria-label={t('relayFollowModel')}
+            className={clsx(styles.switch, followChatRoute && styles.switchOn)}
+            onClick={() => setFollowChatRoute(!followChatRoute)}
+          >
+            <span className={styles.switchKnob} />
+          </button>
+        </div>
         {(Object.keys(KIND_LABEL) as Exclude<ApiKind, 'chat'>[]).map((kind) => (
           <div key={kind} className={styles.relayRouteRow}>
             <div className={styles.relayRouteText}>
@@ -367,8 +409,9 @@ export const RoutesPage = ({
             </div>
             <Select
               ariaLabel={t(KIND_LABEL[kind])}
-              value={valueOf(routes[kind])}
+              value={valueOf(followChatRoute ? modelChoice : routes[kind])}
               options={available}
+              disabled={followChatRoute}
               onChange={(value) => onChange(kind, value)}
             />
           </div>

@@ -24,6 +24,8 @@ import {
   prepareDraftMessage,
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
+import { usePendingDelete } from './pendingDelete.js'
+import { fetchRemoteSession, reportSessionDelete } from '../syncStore.js'
 import {
   applyEvent,
   canContinueReply,
@@ -408,7 +410,26 @@ const ensureSessionLoaded = (id: string): Promise<void> => {
   sessionLoads.set(id, load)
   load.promise = (async () => {
     try {
-      const stored = await db.loadSession(id)
+      let stored = await db.loadSession(id)
+      // 旧版本从服务器拉回的会话缺少消息 id，normalizeSession 会把 rootMessageId 算成 null，
+      // 结果 getVisibleMessages 返回空、整段对话看不见。优先重拉，服务端不可用就本地补齐。
+      const broken = !!stored && stored.messages.some((message) => !message.id)
+      if (!stored || broken) {
+        const remote = await fetchRemoteSession(id)
+        if (remote) {
+          stored = remote
+          await db.saveSession(remote)
+        } else if (stored) {
+          stored = {
+            ...stored,
+            rootMessageId: undefined,
+            messages: stored.messages.map((message, index) => ({
+              ...message,
+              id: message.id || `${id}:${index}`,
+            })),
+          }
+        }
+      }
       if (epoch !== historyEpoch || sessionLoads.get(id) !== load) {
         return
       }
@@ -556,13 +577,104 @@ export const renameSession = (id: string, title: string) => {
 }
 
 /**
+ * 只合并摘要（服务器优先模式）：不下载正文、不写 db。
+ * 本地已有会话保留自己的标题（用户可能改过名），远端只更新时间。
+ */
+export const applyRemoteIndex = async (
+  incoming: SessionSummary[],
+  removedIds: string[]
+): Promise<void> => {
+  if (get().importingHistory) {
+    return
+  }
+  const epoch = historyEpoch
+  const state = get()
+  const drop = new Set(removedIds)
+  const next =
+    removedIds.length > 0
+      ? state.sessions.filter((item) => !drop.has(item.id))
+      : state.sessions.slice()
+  // 用 Map 定位，避免 1471 条逐个 findIndex（O(n²)）
+  const positions = new Map<string, number>()
+  next.forEach((item, index) => positions.set(item.id, index))
+  let changed = removedIds.length
+  for (const summary of incoming) {
+    const at = positions.get(summary.id)
+    if (at !== undefined) {
+      const current = next[at]
+      const title = current.title || summary.title
+      // 内容没变就保留原对象引用，让 SessionItem 的 memo 继续生效
+      if (current.updatedAt === summary.updatedAt && current.title === title) {
+        continue
+      }
+      next[at] = { ...current, updatedAt: summary.updatedAt, title }
+      changed += 1
+    } else {
+      positions.set(summary.id, next.length)
+      next.push(summary)
+      changed += 1
+    }
+  }
+  // 摘要完全没变时不要提交，省掉整棵树的重渲染
+  if (changed === 0) {
+    return
+  }
+  const cache = { ...state.sessionCache }
+  for (const id of removedIds) {
+    Reflect.deleteProperty(cache, id)
+  }
+  set({ sessions: sortSessions(next), sessionCache: cache })
+  if (epoch !== historyEpoch) {
+    return
+  }
+  for (const id of removedIds) {
+    if (getStreamController(id)) {
+      continue
+    }
+    await db.deleteSession(id).catch(db.reportStorageError('delete session'))
+  }
+}
+
+/**
  * 删除会话；本地原件仅在没有其他会话引用时清理。远端文件不删：导入、编辑、重新生成都会复用同一个附件，
  * 同一服务端文件可能被多个会话引用，不维护引用计数。
  */
 export const removeSession = (id: string): Promise<boolean> => {
-  const task = removeSessionData(id).finally(() => deletionTasks.delete(task))
+  const task = runRemoveSession(id).finally(() => deletionTasks.delete(task))
   deletionTasks.add(task)
   return task
+}
+
+/**
+ * 删除前先上报同步服务器：
+ * - 上报成功 / 本来就没有同步服务器 → 正常删本地
+ * - 连不上（离线）→ 保留数据，只打「待删除」标记；列表显示删除线，下次同步补报
+ */
+const runRemoveSession = async (id: string): Promise<boolean> => {
+  if (get().importingHistory || deletingSessions.has(id)) {
+    return false
+  }
+  const pending = usePendingDelete.getState()
+  if (pending.ids.includes(id)) {
+    // 已标记待删除，再次删除（例如联网后手动重试）直接走本地删除
+    return removeSessionData(id)
+  }
+  const result = await reportSessionDelete(id)
+  if (!result.ok && result.offline) {
+    pending.mark(id)
+    if (get().activeId === id) {
+      set({ activeId: null })
+    }
+    log.info('chat', '离线删除：仅本地标记待上报', { sessionId: id })
+    return true
+  }
+  return removeSessionData(id)
+}
+
+/** 撤销「待删除」标记：恢复会话正常状态 */
+export const undoRemoveSession = (id: string) => {
+  usePendingDelete.getState().clear(id)
+  log.info('chat', '撤销待删除标记', { sessionId: id })
 }
 
 const removeSessionData = async (id: string): Promise<boolean> => {
@@ -1101,12 +1213,19 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         reply = { ...reply, latestReminder }
         updateReply(sessionId, reply)
         persist(sessionId)
+        const attachmentMap: Record<string, string[]> = {}
         const messages = toRequestMessages(
           prepared.history,
           prepared.question,
           prepared.prefix,
           initial.thinking ?? false,
-          latestReminder
+          latestReminder,
+          (index, files) => {
+            const ids = files.map((file) => file.storageId ?? '')
+            if (ids.some(Boolean)) {
+              attachmentMap[String(index)] = ids
+            }
+          }
         )
         const requestSettings = useSettings.getState()
         const payload = {
@@ -1134,7 +1253,9 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
               payload,
               controller.signal,
               control,
-              control.streamId ?? undefined
+              control.streamId ?? undefined,
+              sessionId,
+              attachmentMap
             )
             for await (const event of events) {
               receivedContent ||= event.type === 'content_block_start'

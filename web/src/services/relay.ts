@@ -41,7 +41,13 @@ export type RouteChoice = {
 type Persisted = {
   servers: RelayServer[]
   routes: Record<ApiKind, RouteChoice>
+  /** 搜索/解析/语音是否跟随模型出口；默认开启，关闭后才能混搭 */
+  followChatRoute: boolean
+  /** 服务器优先：只同步会话标题，正文点开再拉，搜索交给服务器 */
+  serverMode: boolean
   alwaysSync: boolean
+  /** 哪台中继负责聊天数据同步；null 表示用配置里的第一台 */
+  syncServerId: string | null
   identitySource: 'account' | 'local' | 'relay'
   identityRelayId: string | null
 }
@@ -55,8 +61,18 @@ const defaultRoutes = (): Record<ApiKind, RouteChoice> => ({
   speech: { target: 'account', relayId: null },
 })
 
-const load = (): Persisted => {
-  try {
+/** 模型接口当前走哪个出口：中继 > API Key > 账号 */
+export const modelRoute = (): RouteChoice => {
+  const settings = useSettings.getState()
+  if (settings.chatRelayId) {
+    return { target: 'relay', relayId: settings.chatRelayId }
+  }
+  return settings.authRoute === 'apikey'
+    ? { target: 'apikey', relayId: null }
+    : { target: 'account', relayId: null }
+}
+
+const load = (): Persisted => {  try {
     const raw = localStorage.getItem(KEY)
     if (!raw) {
       throw new Error('empty')
@@ -65,7 +81,13 @@ const load = (): Persisted => {
     const routes = defaultRoutes()
     for (const kind of Object.keys(routes) as ApiKind[]) {
       const saved = parsed.routes?.[kind]
-      if (saved && (saved.target === 'account' || saved.target === 'apikey' || saved.target === 'relay')) {
+      if (
+        saved &&
+        (saved.target === 'account' ||
+          saved.target === 'apikey' ||
+          saved.target === 'relay' ||
+          saved.target === 'disabled')
+      ) {
         routes[kind] = { target: saved.target, relayId: saved.relayId ?? null }
       }
     }
@@ -77,7 +99,10 @@ const load = (): Persisted => {
           }))
         : [],
       routes,
+      followChatRoute: parsed.followChatRoute !== false,
+      serverMode: parsed.serverMode === true,
       alwaysSync: parsed.alwaysSync === true,
+      syncServerId: parsed.syncServerId ?? null,
       identitySource:
         parsed.identitySource === 'relay' || parsed.identitySource === 'local'
           ? parsed.identitySource
@@ -88,7 +113,10 @@ const load = (): Persisted => {
     return {
       servers: [],
       routes: defaultRoutes(),
+      followChatRoute: true,
+      serverMode: false,
       alwaysSync: false,
+      syncServerId: null,
       identitySource: 'account',
       identityRelayId: null,
     }
@@ -108,13 +136,34 @@ type RelayState = Persisted & {
   removeServer: (id: string) => void
   patchServer: (id: string, patch: Partial<RelayServer>) => void
   setRoute: (kind: ApiKind, choice: RouteChoice) => void
+  setFollowChatRoute: (value: boolean) => void
+  setServerMode: (value: boolean) => void
   setAlwaysSync: (value: boolean) => void
+  setSyncServer: (id: string | null) => void
   setIdentity: (source: 'account' | 'local' | 'relay', relayId: string | null) => void
 }
 
 const persist = (get: () => RelayState) => {
-  const { servers, routes, alwaysSync, identitySource, identityRelayId } = get()
-  save({ servers, routes, alwaysSync, identitySource, identityRelayId })
+  const {
+    servers,
+    routes,
+    followChatRoute,
+    serverMode,
+    alwaysSync,
+    syncServerId,
+    identitySource,
+    identityRelayId,
+  } = get()
+  save({
+    servers,
+    routes,
+    followChatRoute,
+    serverMode,
+    alwaysSync,
+    syncServerId,
+    identitySource,
+    identityRelayId,
+  })
 }
 
 export const useRelay = create<RelayState>((set) => ({
@@ -145,6 +194,8 @@ export const useRelay = create<RelayState>((set) => ({
       return {
         servers: state.servers.filter((item) => item.id !== id),
         routes,
+        // 删掉的正好是同步服务器：退回「第一台」语义
+        syncServerId: state.syncServerId === id ? null : state.syncServerId,
         identityRelayId: state.identityRelayId === id ? null : state.identityRelayId,
         identitySource: state.identitySource === 'relay' && state.identityRelayId === id ? 'account' : state.identitySource,
       }
@@ -154,7 +205,25 @@ export const useRelay = create<RelayState>((set) => ({
       servers: state.servers.map((item) => (item.id === id ? { ...item, ...patch } : item)),
     })),
   setRoute: (kind, choice) => set((state) => ({ routes: { ...state.routes, [kind]: choice } })),
+  setFollowChatRoute: (value) =>
+    set((state) => {
+      if (!value) {
+        return { followChatRoute: false }
+      }
+      // 开启时立刻把三类接口对齐到模型出口，避免界面还显示旧的混搭值
+      const model = modelRoute()
+      const routes = { ...state.routes }
+      for (const kind of Object.keys(routes) as ApiKind[]) {
+        if (kind === 'chat') {
+          continue
+        }
+        routes[kind] = { ...model }
+      }
+      return { followChatRoute: true, routes }
+    }),
+  setServerMode: (value) => set({ serverMode: value }),
   setAlwaysSync: (value) => set({ alwaysSync: value }),
+  setSyncServer: (id) => set({ syncServerId: id }),
   setIdentity: (source, relayId) => set({ identitySource: source, identityRelayId: relayId }),
 }))
 
@@ -180,25 +249,50 @@ export const normalizeUrl = (raw: string): string => {
 export const findServer = (id: string | null | undefined): RelayServer | null =>
   useRelay.getState().servers.find((server) => server.id === id) ?? null
 
+/** 某类接口实际生效的出口：开启「自动跟随模型」时一律用模型出口 */
+export const effectiveRoute = (kind: ApiKind): RouteChoice => {
+  const state = useRelay.getState()
+  if (kind === 'chat' || state.followChatRoute) {
+    return modelRoute()
+  }
+  return state.routes[kind]
+}
+
 /**
  * 某个接口类别当前走哪台中继；没配或找不到就返回 null（回落直连）。
- * 对话不走这里：它跟随「模型」里选的来源（账号 / API Key），避免两处设置打架。
+ * 对话跟随「模型」里选的来源（账号 / API Key / 中继）。
  */
 export const relayFor = (kind: ApiKind): RelayServer | null => {
-  if (kind === 'chat') {
-    // 对话由「模型」里选的来源决定，不再单独配置
-    const id = useSettings.getState().chatRelayId
-    return id ? findServer(id) : null
-  }
-  const choice = useRelay.getState().routes[kind]
+  const choice = effectiveRoute(kind)
   if (choice.target !== 'relay') {
     return null
   }
   return findServer(choice.relayId)
 }
 
-export const isRelayRoute = (kind: ApiKind): boolean =>
-  useRelay.getState().routes[kind].target === 'relay'
+export const isRelayRoute = (kind: ApiKind): boolean => effectiveRoute(kind).target === 'relay'
+
+/** 该接口类别是否被用户显式禁用（设置里选了「禁用」） */
+export const isKindDisabled = (kind: ApiKind): boolean => effectiveRoute(kind).target === 'disabled'
+
+/** 「同步服务器」选它表示禁用同步 */
+export const SYNC_DISABLED = 'disabled'
+
+/**
+ * 负责聊天数据同步的那台中继。
+ * 未显式选择时退回配置里的第一台——符合「默认用最先配置的中继」；
+ * 显式选了「禁用」时返回 null，所有同步与删除上报都跳过。
+ */
+export const syncServer = (): RelayServer | null => {
+  const { servers, syncServerId } = useRelay.getState()
+  if (servers.length === 0) {
+    return null
+  }
+  if (syncServerId === SYNC_DISABLED) {
+    return null
+  }
+  return servers.find((server) => server.id === syncServerId) ?? servers[0]
+}
 
 /* -------------------------------------------------------------- 网络请求 */
 
@@ -219,7 +313,12 @@ export const fetchRelayInfo = async (url: string) => {
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`)
   }
-  return (await response.json()) as { name?: string; version?: string; authRequired?: boolean }
+  return (await response.json()) as {
+    name?: string
+    version?: string
+    authRequired?: boolean
+    capabilities?: Record<string, boolean>
+  }
 }
 
 export const relayKey = (server: RelayServer): string => (server.key || server.token || '').trim()

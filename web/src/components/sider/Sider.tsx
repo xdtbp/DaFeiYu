@@ -12,6 +12,7 @@ import { groupSessions } from '../../services/chat/sessionGroups.js'
 import { pinSessions, unpinSessions, usePinnedSessions } from '../../services/chat/pins.js'
 import { removeSession, selectSession, useChatStore } from '../../services/chat/store.js'
 import { searchHistory, type SearchMatch } from '../../services/chat/search.js'
+import { searchRemote } from '../../services/chat/remoteSearch.js'
 import { syncAllRelays } from '../../services/relaySync.js'
 import { useRelay } from '../../services/relay.js'
 import { haptic } from '../../services/haptics.js'
@@ -260,8 +261,15 @@ export const Sider = ({ mobile = false, open = true }: { mobile?: boolean; open?
     }
     setSearching(true)
     const controller = new AbortController()
+    const serverMode = useRelay.getState().serverMode
     const timer = setTimeout(() => {
-      searchHistory(keyword, controller.signal)
+      // 服务器优先模式先问服务器，失败再回退本地
+      const task = serverMode
+        ? searchRemote(keyword, controller.signal).then((remote) =>
+            remote ?? searchHistory(keyword, controller.signal)
+          )
+        : searchHistory(keyword, controller.signal)
+      task
         .then((matches) => {
           if (!controller.signal.aborted) {
             setResults(matches)
@@ -315,6 +323,8 @@ export const Sider = ({ mobile = false, open = true }: { mobile?: boolean; open?
     let dragging = false
 
     const paint = (value: number, animate: boolean) => {
+      // 回弹/跟手都回到 transform 方案；刷新期间改用 padding（见 spin），避免 sticky 错位
+      list.style.paddingTop = ''
       indicator.style.transition = animate ? `transform .3s ${ease}, opacity .2s linear` : 'none'
       list.style.transition = animate ? `transform .3s ${ease}` : 'none'
       // 圆圈停在让位空隙的中间
@@ -325,9 +335,34 @@ export const Sider = ({ mobile = false, open = true }: { mobile?: boolean; open?
       list.style.transform = `translateY(${value}px)`
     }
 
+    /**
+     * 刷新期间保持列表下移：改用 padding-top 而不是 transform。
+     * 列表一旦带 transform 就会成为新的 containing block，吸顶的分组标题（sticky top:0）
+     * 会被算到错的位置，表现为「松手后一直显示时错位」。
+     */
+    const spin = () => {
+      list.style.transition = 'none'
+      list.style.transform = ''
+      list.style.paddingTop = `${PULL_THRESHOLD}px`
+      indicator.style.transition = `transform .3s ${ease}, opacity .2s linear`
+      indicator.style.transform = `translateY(${PULL_THRESHOLD / 2 - 18}px)`
+      indicator.style.opacity = '1'
+      indicator.style.setProperty('--p', '1')
+    }
+
     const reset = (animate: boolean) => {
       distance = 0
       armed = false
+      // 刷新结束：padding 平滑归零，指示器同时上移淡出
+      if (animate && list.style.paddingTop) {
+        list.style.transition = `padding-top .3s ${ease}`
+        list.style.paddingTop = '0px'
+        indicator.style.transition = `transform .3s ${ease}, opacity .2s linear`
+        indicator.style.transform = 'translateY(-18px)'
+        indicator.style.opacity = '0'
+        indicator.style.setProperty('--p', '0')
+        return
+      }
       paint(0, animate)
     }
 
@@ -340,7 +375,7 @@ export const Sider = ({ mobile = false, open = true }: { mobile?: boolean; open?
       }
       refreshingRef.current = true
       indicator.dataset.spinning = 'true'
-      paint(PULL_THRESHOLD, true)
+      spin()
       try {
         const results = await syncAllRelays()
         const pulled = results.reduce((sum, item) => sum + item.pulled, 0)

@@ -20,6 +20,8 @@ type Props = {
 type Point = { x: number; y: number }
 type Stroke = { color: string; width: number; points: Point[] }
 type Rect = { x: number; y: number; w: number; h: number }
+/** 裁切前的完整状态：底图 + 笔画，撤销裁切时整体恢复 */
+type Snapshot = { base: HTMLCanvasElement; strokes: Stroke[] }
 
 /** 固定蓝色画笔；粗细取滑块的约 25% 位置 */
 const PEN_COLOR = '#0a84ff'
@@ -29,6 +31,15 @@ const PEN_WIDTH = Math.round(WIDTHS.min + (WIDTHS.max - WIDTHS.min) * 0.25)
 const MAX_SIDE = 1600
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+
+/** 画布深拷贝：裁切历史里存副本，避免后续操作改到快照 */
+const cloneCanvas = (source: HTMLCanvasElement): HTMLCanvasElement => {
+  const copy = document.createElement('canvas')
+  copy.width = source.width
+  copy.height = source.height
+  copy.getContext('2d')?.drawImage(source, 0, 0)
+  return copy
+}
 
 /** 两点之间的最小距离，避免单次移动堆积大量重复点 */
 const farEnough = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y) > 1.2
@@ -49,6 +60,9 @@ export const ImageEditor = ({ file, onDone, onCancel }: Props) => {
   const [ready, setReady] = useState(false)
   const [strokes, setStrokes] = useState<Stroke[]>([])
   const [redoStack, setRedoStack] = useState<Stroke[]>([])
+  /** 裁切历史：每项含裁切前/后两份快照，笔画的撤销栈单独存在，两者共用撤销按钮 */
+  const [cropHistory, setCropHistory] = useState<{ before: Snapshot; after: Snapshot }[]>([])
+  const [cropRedo, setCropRedo] = useState<{ before: Snapshot; after: Snapshot }[]>([])
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 })
   const [crop, setCrop] = useState<Rect | null>(null)
   const [version, setVersion] = useState(0)
@@ -247,6 +261,9 @@ export const ImageEditor = ({ file, onDone, onCancel }: Props) => {
       }
       return
     }
+    // 落笔就是新操作：之前撤销掉的内容不能再重做（含被撤销的裁切）
+    setRedoStack([])
+    setCropRedo([])
     drawing.current = { id: event.pointerId, points: [point] }
     setVersion((value) => value + 1)
   }
@@ -288,7 +305,8 @@ export const ImageEditor = ({ file, onDone, onCancel }: Props) => {
           y: clamp(rect.y + dy, 0, (baseRef.current?.height ?? 0) - rect.h),
         })
       } else {
-        setCrop(resizeRect(rect, mode, dx, dy))
+        const base = baseRef.current
+        setCrop(resizeRect(rect, mode, dx, dy, { w: base?.width ?? 0, h: base?.height ?? 0 }))
       }
       return
     }
@@ -317,34 +335,77 @@ export const ImageEditor = ({ file, onDone, onCancel }: Props) => {
     }
   }
 
+  /** 当前状态快照：撤销/重做裁切时用来记录「另一侧」 */
+  const snapshotNow = (): Snapshot | null => {
+    const base = baseRef.current
+    if (!base) {
+      return null
+    }
+    return { base: cloneCanvas(base), strokes: [...strokes] }
+  }
+
+  /** 整体恢复到某个快照：底图、笔画、画布尺寸一起换掉 */
+  const restoreSnapshot = (snap: Snapshot) => {
+    baseRef.current = cloneCanvas(snap.base)
+    const visible = canvasRef.current
+    if (visible) {
+      visible.width = snap.base.width
+      visible.height = snap.base.height
+    }
+    setStrokes(snap.strokes)
+    setRedoStack([])
+    setCrop(null)
+    setView({ scale: 1, x: 0, y: 0 })
+    setVersion((value) => value + 1)
+  }
+
   const undo = () => {
-    setStrokes((current) => {
-      if (current.length === 0) {
-        return current
-      }
-      const last = current.at(-1) as Stroke
-      setRedoStack((stack) => [...stack, last])
-      return current.slice(0, -1)
-    })
+    // 先撤笔画；笔画撤完了再撤裁切
+    if (strokes.length > 0) {
+      setStrokes((current) => {
+        const last = current.at(-1)
+        if (!last) {
+          return current
+        }
+        setRedoStack((stack) => [...stack, last])
+        return current.slice(0, -1)
+      })
+      return
+    }
+    const entry = cropHistory.at(-1)
+    const now = snapshotNow()
+    if (!entry || !now) {
+      return
+    }
+    setCropRedo((stack) => [...stack, { before: entry.before, after: now }])
+    setCropHistory((stack) => stack.slice(0, -1))
+    restoreSnapshot(entry.before)
   }
 
   const redo = () => {
-    setRedoStack((stack) => {
-      if (stack.length === 0) {
-        return stack
-      }
-      const last = stack.at(-1) as Stroke
+    if (redoStack.length > 0) {
+      const last = redoStack.at(-1) as Stroke
       setStrokes((current) => [...current, last])
-      return stack.slice(0, -1)
-    })
+      setRedoStack((stack) => stack.slice(0, -1))
+      return
+    }
+    const entry = cropRedo.at(-1)
+    const now = snapshotNow()
+    if (!entry || !now) {
+      return
+    }
+    setCropHistory((stack) => [...stack, { before: now, after: entry.after }])
+    setCropRedo((stack) => stack.slice(0, -1))
+    restoreSnapshot(entry.after)
   }
 
-  /** 裁切：把当前笔画并进底图，再按选框裁剪 */
+  /** 裁切：把当前笔画并进底图，再按选框裁剪（记入历史，可撤销） */
   const applyCrop = () => {
     const base = baseRef.current
     if (!base || !crop) {
       return
     }
+    const before: Snapshot = { base: cloneCanvas(base), strokes: [...strokes] }
     const merged = document.createElement('canvas')
     merged.width = base.width
     merged.height = base.height
@@ -375,6 +436,15 @@ export const ImageEditor = ({ file, onDone, onCancel }: Props) => {
     out.height = h
     out.getContext('2d')?.drawImage(merged, x, y, w, h, 0, 0, w, h)
     loadImage(out, w, h)
+    // loadImage 同步替换了 baseRef，用裁剪后的底图记 after；裁切会把笔画并进底图，所以 after 没有笔画
+    const afterBase = baseRef.current
+    if (afterBase) {
+      setCropHistory((stack) => [
+        ...stack,
+        { before, after: { base: cloneCanvas(afterBase), strokes: [] } },
+      ])
+      setCropRedo([])
+    }
   }
 
   const handleDone = () => {
@@ -410,7 +480,7 @@ export const ImageEditor = ({ file, onDone, onCancel }: Props) => {
               type="button"
               className={styles.iconButton}
               aria-label={t('editorUndo')}
-              disabled={strokes.length === 0}
+              disabled={strokes.length === 0 && cropHistory.length === 0}
               onClick={undo}
             >
               <IconUndoOutline20 />
@@ -419,7 +489,7 @@ export const ImageEditor = ({ file, onDone, onCancel }: Props) => {
               type="button"
               className={styles.iconButton}
               aria-label={t('editorRedo')}
-              disabled={redoStack.length === 0}
+              disabled={redoStack.length === 0 && cropRedo.length === 0}
               onClick={redo}
             >
               <IconRedoOutline20 />
@@ -527,25 +597,31 @@ const hitHandle = (rect: Rect, point: Point): 'nw' | 'ne' | 'sw' | 'se' | null =
   return null
 }
 
-const resizeRect = (rect: Rect, mode: 'nw' | 'ne' | 'sw' | 'se', dx: number, dy: number): Rect => {
+/** 裁切框缩放：四角都可拖，结果必须落在图片范围内，最小 24px */
+const resizeRect = (
+  rect: Rect,
+  mode: 'nw' | 'ne' | 'sw' | 'se',
+  dx: number,
+  dy: number,
+  bounds: { w: number; h: number }
+): Rect => {
+  const minSize = Math.min(24, bounds.w, bounds.h)
   let { x, y, w, h } = rect
+  const right = x + w
+  const bottom = y + h
   if (mode === 'nw' || mode === 'sw') {
-    x += dx
-    w -= dx
+    // 左边跟着手指走，但不能越过「右边界 - 最小宽度」
+    x = clamp(x + dx, 0, right - minSize)
+    w = right - x
   } else {
-    w += dx
+    // 右边不能超出图片右边缘
+    w = clamp(w + dx, minSize, bounds.w - x)
   }
   if (mode === 'nw' || mode === 'ne') {
-    y += dy
-    h -= dy
+    y = clamp(y + dy, 0, bottom - minSize)
+    h = bottom - y
   } else {
-    h += dy
-  }
-  if (w < 24) {
-    w = 24
-  }
-  if (h < 24) {
-    h = 24
+    h = clamp(h + dy, minSize, bounds.h - y)
   }
   return { x, y, w, h }
 }

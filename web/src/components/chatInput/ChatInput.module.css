@@ -294,6 +294,16 @@
       background-color: var(--dsw-alias-button-ghost-active-hover);
     }
   }
+
+  /* 接口被禁用：保留按钮但呈禁用态；点击仍会触发，用于提示原因 */
+  &.toggleDisabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+
+    &:hover {
+      background-color: transparent;
+    }
+  }
 }
 
 .right {
