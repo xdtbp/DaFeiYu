@@ -67,6 +67,7 @@ try {
 } catch {
   console.log('远端为空或首次推送，改用全新快照')
   git(['init', '--quiet', '--initial-branch', BRANCH], repo)
+  git(['remote', 'add', 'origin', REMOTE], repo)
 }
 
 if (cloned) {
