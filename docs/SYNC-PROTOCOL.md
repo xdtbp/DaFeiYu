@@ -124,7 +124,49 @@ x-relay-token: shr_xxx
 - 附件用物理文件字节（sha256 去重），不是 `app_files.size` 的逻辑累加
 - 服务端没有该接口（404）时客户端显示"不支持统一口径"，不回退到旧 `sync/state.bytes`
 
-## 7. 服务端待实现清单（给服务端）
+## 7. 实时变更（SSE）与置顶
+
+### SSE
+
+```http
+GET /api/v1/sync/stream
+x-relay-token: shr_xxx
+Accept: text/event-stream
+```
+
+服务端返回：
+
+```
+: connected
+
+event: change
+data: {"id":"...","rev":3,"updatedAt":1750000000000,"deleted":false,"cursor":42}
+
+: ping
+```
+
+约定：
+
+- 只推本用户；只推「有变化」和最小元数据，不推正文
+- 没有历史回放：断线期间的变更靠重连后补一次 `sync`
+- 25s 心跳；客户端断线按 1s→30s 指数退避，回前台立即重连
+- 客户端不用 `EventSource`（不能带 `x-relay-token`），用 fetch 流解析
+
+### 置顶
+
+```http
+PATCH /web/chats/:id/pin
+Content-Type: application/json
+x-relay-token: shr_xxx
+
+{ "pinned": true }
+```
+
+- `GET /api/v1/sync/index` 返回 `pinned`，并按 `pinned DESC, updated_at DESC` 排序
+- `pinned` 不参与 `rev`，也不触发 SSE；其他设备下次索引同步时看到
+- 客户端本地立即更新，再上报；失败不回滚
+
+## 8. 服务端待实现清单（给服务端）
 
 1. `capabilities.chatMirror` 标志
 2. 代理聊天时按 query 里的 `session_id` 抄写会话，写进 sync 序列

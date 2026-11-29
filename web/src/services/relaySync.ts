@@ -20,7 +20,7 @@ import {
 } from './syncStore.js'
 import * as db from './chat/db.js'
 import { log, logError } from './log.js'
-import type { Session } from './chat/types.js'
+import type { Session, SessionSummary } from './chat/types.js'
 
 /**
  * 中继同步：会话级 LWW（最后写入者胜），删除优先。
@@ -262,7 +262,7 @@ const syncByIndex = async (
     return { pulled: 0, pushed: 0, removed: confirmedRemoved.length, cursor }
   }
 
-  const summaries: { id: string; title: string; createdAt: number; updatedAt: number }[] = []
+  const summaries: SessionSummary[] = []
   const removed = [...confirmedRemoved]
   for (const entry of index.sessions) {
     if (entry.deleted) {
@@ -275,6 +275,8 @@ const syncByIndex = async (
       title: entry.title || '',
       createdAt: entry.updatedAt,
       updatedAt: entry.updatedAt,
+      // 旧版服务端不返回 pinned：保持 undefined，合并时沿用本地值
+      pinned: typeof entry.pinned === 'boolean' ? entry.pinned : undefined,
     })
     revs[entry.id] = { rev: entry.rev, updatedAt: entry.updatedAt }
   }

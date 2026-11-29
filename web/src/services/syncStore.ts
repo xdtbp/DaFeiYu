@@ -78,6 +78,33 @@ export const reportSessionDelete = async (
   }
 }
 
+/**
+ * 置顶状态上报。
+ * 服务器会持久化 sessions.pinned，另一台设备通过索引同步拿到；
+ * 失败只记日志，本地已经先生效，等下次操作/同步再对齐。
+ */
+export const reportSessionPin = async (id: string, pinned: boolean): Promise<boolean> => {
+  const server: RelayServer | null = syncServer()
+  if (!server) {
+    return false
+  }
+  try {
+    const response = await relayFetch(server, `/web/chats/${encodeURIComponent(id)}/pin`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pinned }),
+    })
+    if (!response.ok) {
+      log.warn('sync', '置顶上报被拒绝', { id, pinned, status: response.status })
+      return false
+    }
+    return true
+  } catch (error) {
+    log.warn('sync', '置顶上报失败', { id, pinned, error: String(error) })
+    return false
+  }
+}
+
 /** 索引同步：只拿侧边栏摘要，不含正文 */
 export type RemoteIndexEntry = {
   id: string
@@ -86,6 +113,8 @@ export type RemoteIndexEntry = {
   updatedAt: number
   deleted: boolean
   size: number
+  /** 服务端置顶标记；旧版服务端不返回时为 undefined */
+  pinned?: boolean
 }
 
 export const fetchRemoteIndex = async (

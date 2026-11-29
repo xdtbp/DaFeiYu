@@ -86,6 +86,39 @@ export const loadSessionSummaries = async (): Promise<SessionSummary[]> =>
 export const loadSession = async (id: string): Promise<Session | undefined> =>
   (await getDB()).get('sessions', id)
 
+/**
+ * 批量更新置顶标记。
+ * 服务器优先模式下会话正文可能没加载，只更新摘要；正文存在时一起更新，避免下次打开被旧值覆盖。
+ */
+export const setSessionsPinned = async (ids: string[], pinned: boolean): Promise<void> => {
+  if (ids.length === 0) {
+    return
+  }
+  const tx = (await getDB()).transaction(['sessions', 'sessionSummaries'], 'readwrite')
+  await Promise.all([
+    (async () => {
+      try {
+        const summaries = tx.objectStore('sessionSummaries')
+        const sessions = tx.objectStore('sessions')
+        for (const id of ids) {
+          const summary = await summaries.get(id)
+          if (summary && summary.pinned !== pinned) {
+            await summaries.put({ ...summary, pinned })
+          }
+          const session = await sessions.get(id)
+          if (session && session.pinned !== pinned) {
+            await sessions.put({ ...session, pinned })
+          }
+        }
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
+}
+
 export const saveSession = async (session: Session, files: StoredFile[] = []): Promise<void> => {
   const summary = storedSummary(session)
   const tx = (await getDB()).transaction(['sessions', 'sessionSummaries', 'files'], 'readwrite')

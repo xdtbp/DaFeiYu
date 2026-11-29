@@ -25,7 +25,8 @@ import {
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
 import { usePendingDelete } from './pendingDelete.js'
-import { fetchRemoteSession, reportSessionDelete } from '../syncStore.js'
+import { useRelay } from '../relay.js'
+import { fetchRemoteSession, reportSessionDelete, reportSessionPin } from '../syncStore.js'
 import {
   applyEvent,
   canContinueReply,
@@ -113,7 +114,10 @@ export const useChatStore = create<ChatState>(() => ({
 const { getState: get, setState: set } = useChatStore
 
 const sortSessions = (sessions: SessionSummary[]) =>
-  [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)
+  [...sessions].sort((a, b) => {
+    const pinDiff = Number(b.pinned === true) - Number(a.pinned === true)
+    return pinDiff !== 0 ? pinDiff : b.updatedAt - a.updatedAt
+  })
 
 const getSession = (id: string) => {
   const cache = get().sessionCache
@@ -126,7 +130,10 @@ const getStreamController = (id: string) => {
 }
 
 const sameSummary = (a: SessionSummary, b: SessionSummary) =>
-  a.title === b.title && a.createdAt === b.createdAt && a.updatedAt === b.updatedAt
+  a.title === b.title &&
+  a.createdAt === b.createdAt &&
+  a.updatedAt === b.updatedAt &&
+  a.pinned === b.pinned
 
 const sessionAccess = new Map<string, number>()
 const unsavedSessions = new Set<string>()
@@ -134,6 +141,8 @@ const unsavedSessions = new Set<string>()
 const pendingFiles = new Map<string, db.StoredFile[]>()
 const deletingSessions = new Set<string>()
 const deletionTasks = new Set<Promise<boolean>>()
+/** 实时事件可能连着来，单个会话的正文刷新做短防抖 */
+const refreshTimers = new Map<string, number>()
 const streamFlushes = new Map<string, () => void>()
 let accessSequence = 0
 let historyEpoch = 0
@@ -262,7 +271,9 @@ export const applyRemoteSessions = async (
     if (epoch !== historyEpoch) {
       return
     }
-    const summary = toSessionSummary(session)
+    // 服务端会话 payload 不一定带 pinned，保留列表里已有的置顶状态
+    const current = get().sessions.find((item) => item.id === session.id)
+    const summary = { ...toSessionSummary(session), pinned: session.pinned ?? current?.pinned }
     set((state) => {
       const exists = state.sessions.some((item) => item.id === session.id)
       const sessions = exists
@@ -362,6 +373,23 @@ const settleInterrupted = (session: Session): Session => {
   }
 }
 
+/** 旧版把置顶存在 localStorage；升到服务端 pinned 后一次性迁进会话摘要 */
+const LEGACY_PIN_KEY = 'chat-demo:pinned-sessions'
+const readLegacyPins = (): string[] => {
+  try {
+    const raw = localStorage.getItem(LEGACY_PIN_KEY)
+    if (!raw) {
+      return []
+    }
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : []
+  } catch {
+    return []
+  }
+}
+
 export const initChat = (): Promise<void> => {
   if (get().ready) {
     return Promise.resolve()
@@ -375,8 +403,24 @@ export const initChat = (): Promise<void> => {
     const started = Date.now()
     log.info('chat', '读取本地会话列表')
     try {
-      const summaries = await db.loadSessionSummaries()
+      let summaries = await db.loadSessionSummaries()
       if (epoch === historyEpoch) {
+        const legacyPins = readLegacyPins()
+        if (legacyPins.length > 0) {
+          const pinned = new Set(legacyPins)
+          summaries = summaries.map((item) =>
+            pinned.has(item.id) ? { ...item, pinned: true } : item
+          )
+          await db.setSessionsPinned(legacyPins, true).catch(db.reportStorageError('migrate pins'))
+          if (epoch !== historyEpoch) {
+            return
+          }
+          try {
+            localStorage.removeItem(LEGACY_PIN_KEY)
+          } catch {
+            // 存储不可用时忽略，下次启动会再迁一次（幂等）
+          }
+        }
         set({ ready: true, sessions: sortSessions(summaries) })
         log.info('chat', '会话列表就绪', { count: summaries.length, ms: Date.now() - started })
       }
@@ -397,7 +441,12 @@ export const initChat = (): Promise<void> => {
 
 /** 同一会话合并并发读取；切换只改变 activeId，旧请求不会把界面切回去。 */
 const ensureSessionLoaded = (id: string): Promise<void> => {
-  if (getSession(id)) {
+  const summary = get().sessions.find((session) => session.id === id)
+  const cached = getSession(id)
+  // 服务器优先模式：每次点开都拉一次正文，避免本地缓存旧内容（微信这类多设备场景）
+  const serverMode = useRelay.getState().serverMode
+  // 摘要比缓存新（索引刚更新过）时不能直接返回旧正文
+  if (!serverMode && cached && (!summary || cached.updatedAt >= summary.updatedAt)) {
     return Promise.resolve()
   }
   const pending = sessionLoads.get(id)
@@ -414,7 +463,9 @@ const ensureSessionLoaded = (id: string): Promise<void> => {
       // 旧版本从服务器拉回的会话缺少消息 id，normalizeSession 会把 rootMessageId 算成 null，
       // 结果 getVisibleMessages 返回空、整段对话看不见。优先重拉，服务端不可用就本地补齐。
       const broken = !!stored && stored.messages.some((message) => !message.id)
-      if (!stored || broken) {
+      // 本地正文比索引旧：服务器优先模式下正文只在点开时拉，必须在这里补一次
+      const stale = !!stored && !!summary && stored.updatedAt < summary.updatedAt
+      if (!stored || broken || stale || serverMode) {
         const remote = await fetchRemoteSession(id)
         if (remote) {
           stored = remote
@@ -433,8 +484,8 @@ const ensureSessionLoaded = (id: string): Promise<void> => {
       if (epoch !== historyEpoch || sessionLoads.get(id) !== load) {
         return
       }
-      const summary = get().sessions.find((session) => session.id === id)
-      if (!summary) {
+      const latest = get().sessions.find((session) => session.id === id)
+      if (!latest) {
         return
       }
       if (!stored) {
@@ -442,7 +493,7 @@ const ensureSessionLoaded = (id: string): Promise<void> => {
       }
       const settled = settleInterrupted(normalizeSession(stored))
       // 读取期间可能已在列表重命名，保留最新元数据，不能让旧读取覆盖它。
-      const session = sameSummary(settled, summary) ? settled : { ...settled, ...summary }
+      const session = sameSummary(settled, latest) ? settled : { ...settled, ...latest }
       touchSession(id)
       set((state) => ({ sessionCache: { ...state.sessionCache, [id]: session } }))
       if (session !== stored) {
@@ -577,6 +628,47 @@ export const renameSession = (id: string, title: string) => {
 }
 
 /**
+ * 置顶 / 取消置顶：本地立即生效并落盘，再上报服务器。
+ * 不等网络：断网时仍然能置顶；上报失败只记日志，下次同步再对齐。
+ */
+export const setSessionsPinned = (ids: string[], pinned: boolean) => {
+  if (ids.length === 0 || get().importingHistory) {
+    return
+  }
+  const target = new Set(ids)
+  set((state) => {
+    let changed = false
+    const sessions = state.sessions.map((session) => {
+      if (!target.has(session.id) || (session.pinned === true) === pinned) {
+        return session
+      }
+      changed = true
+      return { ...session, pinned }
+    })
+    if (!changed) {
+      return state
+    }
+    const cache = { ...state.sessionCache }
+    for (const id of ids) {
+      const session = cache[id]
+      if (session && (session.pinned === true) !== pinned) {
+        cache[id] = { ...session, pinned }
+      }
+    }
+    return { sessions: sortSessions(sessions), sessionCache: cache }
+  })
+  void db.setSessionsPinned(ids, pinned).catch(db.reportStorageError('pin sessions'))
+  void Promise.all(ids.map((id) => reportSessionPin(id, pinned)))
+}
+
+export const toggleSessionPinned = (id: string) => {
+  const session = get().sessions.find((item) => item.id === id)
+  if (session) {
+    setSessionsPinned([id], session.pinned !== true)
+  }
+}
+
+/**
  * 只合并摘要（服务器优先模式）：不下载正文、不写 db。
  * 本地已有会话保留自己的标题（用户可能改过名），远端只更新时间。
  */
@@ -598,16 +690,25 @@ export const applyRemoteIndex = async (
   const positions = new Map<string, number>()
   next.forEach((item, index) => positions.set(item.id, index))
   let changed = removedIds.length
+  let activeChanged = false
   for (const summary of incoming) {
     const at = positions.get(summary.id)
     if (at !== undefined) {
       const current = next[at]
       const title = current.title || summary.title
+      // 关键：取较新时间。原来无条件用服务端时间覆盖，本地刚发完消息的会话会被拽回旧位置，
+      // 而且随后 push 上去的也是旧时间，形成死循环。
+      const updatedAt = Math.max(current.updatedAt || 0, summary.updatedAt || 0)
+      // 服务端没返回 pinned（旧版）时保留本地值
+      const pinned = summary.pinned ?? current.pinned
       // 内容没变就保留原对象引用，让 SessionItem 的 memo 继续生效
-      if (current.updatedAt === summary.updatedAt && current.title === title) {
+      if (current.updatedAt === updatedAt && current.title === title && current.pinned === pinned) {
         continue
       }
-      next[at] = { ...current, updatedAt: summary.updatedAt, title }
+      if (state.activeId === summary.id && updatedAt > current.updatedAt) {
+        activeChanged = true
+      }
+      next[at] = { ...current, updatedAt, title, pinned }
       changed += 1
     } else {
       positions.set(summary.id, next.length)
@@ -624,6 +725,10 @@ export const applyRemoteIndex = async (
     Reflect.deleteProperty(cache, id)
   }
   set({ sessions: sortSessions(next), sessionCache: cache })
+  // 当前打开的会话在服务端更新了：把正文也补上
+  if (activeChanged && state.activeId) {
+    refreshSessionFromRemote(state.activeId)
+  }
   if (epoch !== historyEpoch) {
     return
   }
@@ -633,6 +738,101 @@ export const applyRemoteIndex = async (
     }
     await db.deleteSession(id).catch(db.reportStorageError('delete session'))
   }
+}
+
+/**
+ * 拉一次单个会话的最新正文。
+ * 用于两种情况：实时事件说当前打开的会话变了；索引显示本地正文比摘要旧。
+ * 只在远端不比本地旧时覆盖，生成中 / 有未保存修改的会话跳过。
+ */
+export const refreshSessionFromRemote = (id: string, delay = 300) => {
+  const existing = refreshTimers.get(id)
+  if (existing) {
+    window.clearTimeout(existing)
+  }
+  refreshTimers.set(
+    id,
+    window.setTimeout(() => {
+      refreshTimers.delete(id)
+      void (async () => {
+        if (get().importingHistory || getStreamController(id) || unsavedSessions.has(id)) {
+          return
+        }
+        const remote = await fetchRemoteSession(id)
+        if (!remote || getStreamController(id) || get().importingHistory) {
+          return
+        }
+        const current = get().sessions.find((item) => item.id === id)
+        if (current && remote.updatedAt < current.updatedAt) {
+          // 拉取期间本地又更新了，别用旧内容覆盖
+          return
+        }
+        const title = current?.title || remote.title
+        const pinned = current?.pinned ?? remote.pinned
+        const next: Session = { ...remote, title, pinned }
+        await db.saveSession(next)
+        set((state) => {
+          const latest = state.sessions.find((item) => item.id === id)
+          if (!latest) {
+            return state
+          }
+          const summary: SessionSummary = {
+            ...toSessionSummary(next),
+            title: latest.title || title,
+            updatedAt: Math.max(latest.updatedAt || 0, next.updatedAt || 0),
+            pinned: latest.pinned ?? pinned,
+          }
+          return {
+            sessionCache: { ...state.sessionCache, [id]: next },
+            sessions: sortSessions(
+              state.sessions.map((item) => (item.id === id ? summary : item))
+            ),
+          }
+        })
+      })()
+    }, delay)
+  )
+}
+
+export type RealtimeChangeResult = 'updated' | 'ignored' | 'unknown' | 'removed'
+
+/**
+ * 实时变更的增量应用（SSE 用）。
+ *
+ * 绝大多数事件对应本地已有的会话，只推进 updatedAt 就够，不需要拉全量索引；
+ * 本地没有的会话返回 'unknown'，由调用方触发一次完整同步补正文。
+ */
+export const applyRealtimeChange = (
+  id: string,
+  updatedAt: number,
+  deleted: boolean
+): RealtimeChangeResult => {
+  if (get().importingHistory) {
+    return 'ignored'
+  }
+  const current = get().sessions.find((item) => item.id === id)
+  if (!current) {
+    return 'unknown'
+  }
+  if (deleted) {
+    // 删除优先：走统一的远端删除流程（清缓存 + 删本地库）
+    void applyRemoteIndex([], [id])
+    return 'removed'
+  }
+  if (updatedAt <= (current.updatedAt || 0)) {
+    // 乱序事件：不要让旧时间把刚更新的会话按回去
+    return 'ignored'
+  }
+  set((state) => ({
+    sessions: sortSessions(
+      state.sessions.map((item) => (item.id === id ? { ...item, updatedAt } : item))
+    ),
+  }))
+  // 正在看的会话：正文也要跟着更新，否则只有列表时间变了
+  if (get().activeId === id) {
+    refreshSessionFromRemote(id)
+  }
+  return 'updated'
 }
 
 /**

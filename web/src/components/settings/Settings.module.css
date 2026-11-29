@@ -660,6 +660,21 @@
   text-decoration: none;
 }
 
+/* 下载来源：Gitee 在前，GitHub 在后 */
+.aboutDownloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 2px;
+}
+
+.aboutDownloadLink {
+  color: var(--dsw-alias-brand-text);
+  font-size: 12px;
+  line-height: 18px;
+  text-decoration: none;
+}
+
 /* 充值入口：链接样式的次级按钮 */
 .topUpLink {
   flex-shrink: 0;

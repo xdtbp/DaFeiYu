@@ -236,6 +236,13 @@
   word-break: break-all;
 }
 
+/* 开源地址两行：Gitee 在前（国内优先），GitHub 在后 */
+.links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .disclaimerFooter {
   display: flex;
   flex-shrink: 0;

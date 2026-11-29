@@ -450,10 +450,13 @@ export const zh = {
   // 启动更新提示
   updateFoundTitle: '发现新版本',
   updateFoundDescription: '检测到线上新版本 v{version}，是否前往更新？',
-  updateFoundHint: '更新会打开 GitHub Release 页面，下载 APK 覆盖安装即可，本地对话与设置不会丢失。',
+  updateFoundHint: '打开下载页下载 APK 覆盖安装即可，本地对话与设置不会丢失。',
   updateNow: '立即更新',
   updateLater: '稍后',
   updateSkipVersion: '跳过此版本',
+  updateViaGitee: 'Gitee（国内优先）',
+  updateViaGithub: 'GitHub',
+  updateSourceHint: '国内网络建议 Gitee，GitHub 可能需要国际网络',
   // WebView 调试
   settingsWebviewDebug: 'WebView 调试',
   webviewDebugOn: '已开启，重启后继续生效',

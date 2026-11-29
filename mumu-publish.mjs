@@ -9,7 +9,14 @@ if (!TOKEN) {
 const OWNER = 'xdtbp'
 const REPO = 'DaFeiYu'
 const BRANCH = 'main'
-const VERSION = '0.9.0'
+
+// 版本号以安卓构建配置为准，避免脚本里的硬编码落后于实际包
+const gradle = fs.readFileSync('ds-app/app/build.gradle.kts', 'utf8')
+const VERSION = /versionName\s*=\s*"([^"]+)"/.exec(gradle)?.[1]
+if (!VERSION) {
+  console.error('读不到 versionName')
+  process.exit(1)
+}
 const APK = 'ds-app/app/build/outputs/apk/debug/app-debug.apk'
 const ASSET_NAME = `DaFeiYu-v${VERSION}.apk`
 
@@ -63,7 +70,7 @@ const section = changelog.split('\n## ')[1] ?? ''
 const commit = await api(`/repos/${OWNER}/${REPO}/git/commits`, {
   method: 'POST',
   body: JSON.stringify({
-    message: `release: v${VERSION}\n\n即将来个大的`,
+    message: `release: v${VERSION}`,
     tree: newTree.sha,
     parents: [headSha],
   }),
@@ -78,11 +85,14 @@ await api(`/repos/${OWNER}/${REPO}/git/refs/heads/${BRANCH}`, {
 console.log('分支已更新')
 
 // 6. 建 Release（正式版：非 draft、非 prerelease、标记 latest）
-const body = section
-  .split('\n')
-  .slice(1)
-  .join('\n')
-  .trim()
+const body = [
+  section.split('\n').slice(1).join('\n').trim(),
+  '',
+  '---',
+  '',
+  `- Gitee（国内优先）：https://gitee.com/xdtbp/dafeiyu/releases/tag/v${VERSION}`,
+  `- GitHub：https://github.com/${OWNER}/${REPO}/releases/tag/v${VERSION}`,
+].join('\n')
 const release = await api(`/repos/${OWNER}/${REPO}/releases`, {
   method: 'POST',
   body: JSON.stringify({

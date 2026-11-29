@@ -9,8 +9,12 @@ import {
   IconSelectAllOutline16,
   IconTrashOutline16,
 } from '../base/icons.js'
-import { renameSession, selectSession, undoRemoveSession } from '../../services/chat/store.js'
-import { isPinned, togglePinned, usePinnedSessions } from '../../services/chat/pins.js'
+import {
+  renameSession,
+  selectSession,
+  toggleSessionPinned,
+  undoRemoveSession,
+} from '../../services/chat/store.js'
 import { usePendingDelete } from '../../services/chat/pendingDelete.js'
 import type { SessionSummary } from '../../services/chat/types.js'
 import { IconButton } from '../base/IconButton.js'
@@ -41,11 +45,9 @@ export const SessionItem = memo(function SessionItem({
 }) {
   const t = useTranslate()
   const [editing, setEditing] = useState(false)
-  // 订阅置顶列表，菜单里的「置顶 / 取消置顶」文案跟着变
-  usePinnedSessions((state) => state.pinned)
   // 离线删除：标题加删除线并说明原因，菜单里换成「撤销删除」
   const pendingDelete = usePendingDelete((state) => state.ids.includes(session.id))
-  const pinned = isPinned(session.id)
+  const pinned = session.pinned === true
   const displayTitle = session.title || t('untitledChat')
 
   if (editing) {
@@ -124,7 +126,7 @@ export const SessionItem = memo(function SessionItem({
                 key: 'pin',
                 label: pinned ? t('sessionMenuUnpin') : t('sessionMenuPin'),
                 icon: <IconPinOutline16 />,
-                onSelect: () => togglePinned(session.id),
+                onSelect: () => toggleSessionPinned(session.id),
               },
               // 待删除的会话不提供「再删一次」，只给撤销
               pendingDelete

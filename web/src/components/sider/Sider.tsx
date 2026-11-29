@@ -9,8 +9,7 @@ import {
 } from '../base/icons.js'
 import { setSiderCollapsed } from '../../services/settings.js'
 import { groupSessions } from '../../services/chat/sessionGroups.js'
-import { pinSessions, unpinSessions, usePinnedSessions } from '../../services/chat/pins.js'
-import { removeSession, selectSession, useChatStore } from '../../services/chat/store.js'
+import { removeSession, selectSession, setSessionsPinned, useChatStore } from '../../services/chat/store.js'
 import { searchHistory, type SearchMatch } from '../../services/chat/search.js'
 import { searchRemote } from '../../services/chat/remoteSearch.js'
 import { syncAllRelays } from '../../services/relaySync.js'
@@ -56,13 +55,10 @@ export const Sider = ({ mobile = false, open = true }: { mobile?: boolean; open?
   const activeId = useChatStore((state) => state.activeId)
   const [now, setNow] = useState(Date.now)
   const groups = useMemo(() => groupSessions(sessions, now, t), [sessions, now, t])
-  const pinnedIds = usePinnedSessions((state) => state.pinned)
   /** 置顶分组永远在最前，其余仍是今天 / 昨天 / 7 天内… */
   const allGroups = useMemo<SiderGroup[]>(() => {
-    const byId = new Map(sessions.map((session) => [session.id, session]))
-    const pinnedSessions = pinnedIds
-      .map((id) => byId.get(id))
-      .filter((session): session is SessionSummary => Boolean(session))
+    // sessions 已按「置顶优先、时间倒序」排好，直接过滤即可
+    const pinnedSessions = sessions.filter((session) => session.pinned === true)
     const pinnedSet = new Set(pinnedSessions.map((session) => session.id))
     const rest: SiderGroup[] = groups
       .map((group) => ({
@@ -81,7 +77,7 @@ export const Sider = ({ mobile = false, open = true }: { mobile?: boolean; open?
           ...rest,
         ]
       : rest
-  }, [groups, pinnedIds, sessions, t])
+  }, [groups, sessions, t])
   const [deleting, setDeleting] = useState<SessionSummary | null>(null)
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -575,7 +571,7 @@ export const Sider = ({ mobile = false, open = true }: { mobile?: boolean; open?
               className={styles.selectionAction}
               disabled={selectedIds.length === 0}
               onClick={() => {
-                pinSessions(selectedIds)
+                setSessionsPinned(selectedIds, true)
                 exitSelection()
               }}
             >
@@ -586,7 +582,7 @@ export const Sider = ({ mobile = false, open = true }: { mobile?: boolean; open?
               className={styles.selectionAction}
               disabled={selectedIds.length === 0}
               onClick={() => {
-                unpinSessions(selectedIds)
+                setSessionsPinned(selectedIds, false)
                 exitSelection()
               }}
             >

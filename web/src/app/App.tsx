@@ -55,6 +55,7 @@ import { MobileSider, Sider } from '../components/sider/Sider.js'
 import { Modal } from '../components/base/Modal.js'
 import { useRelay, syncServer, type RelayServer } from '../services/relay.js'
 import { hasRemoteChanges, syncAllRelays, syncWithRelay } from '../services/relaySync.js'
+import { startLiveSync, stopLiveSync } from '../services/liveSync.js'
 import styles from './App.module.css'
 
 export const App = () => {
@@ -73,6 +74,9 @@ export const App = () => {
   // 移动端侧边栏以独立抽屉管理开合状态
   const siderCollapsed = useSettings((state) => state.siderCollapsed) && !isMobile
   const ready = useChatStore((state) => state.ready)
+  /** 同步服务器换了、或第一次配置中继后，都要重连 SSE */
+  const syncServerId = useRelay((state) => state.syncServerId)
+  const relayIds = useRelay((state) => state.servers.map((server) => server.id).join(','))
   /** 启动时发现中继有更新的会话：询问是否同步（与更新弹窗互斥，先更新后同步） */
   const [syncAsk, setSyncAsk] = useState<RelayServer | null>(null)
   /** 侧边栏拖动时直接写这个元素的 transform，不走 React 渲染 */
@@ -411,6 +415,18 @@ export const App = () => {
       cancelled = true
     }
   }, [ready, disclaimerAccepted])
+
+  // 实时同步：配了同步服务器就订阅 SSE，与「始终同步」开关无关（后者只管启动时是否全量拉取）
+  useEffect(() => {
+    if (!ready || !disclaimerAccepted) {
+      return
+    }
+    if (!syncServer()) {
+      return
+    }
+    startLiveSync()
+    return () => stopLiveSync()
+  }, [ready, disclaimerAccepted, syncServerId, relayIds])
 
   // 布局与偏好变化记一笔：排障时能对上是手机还是宽屏、什么语言和字号
   useEffect(() => {

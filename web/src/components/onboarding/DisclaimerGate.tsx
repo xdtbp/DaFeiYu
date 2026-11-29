@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import deepseekLogo from '../../assets/deepseek.svg'
 import { useTranslate } from '../../i18n/index.js'
+import { GITEE_HOME, GITHUB_HOME } from '../../services/update.js'
 import { Button } from '../base/Button.js'
 import styles from './Onboarding.module.css'
 
 const ACCEPTED_KEY = 'chat-demo:disclaimer-accepted'
-const GITHUB_HOME = 'https://github.com/xdtbp/DaFeiYu'
 
 /** 是否已经同意过免责与权限说明 */
 export const isDisclaimerAccepted = (): boolean => {
@@ -62,9 +62,14 @@ export const DisclaimerGate = ({ onAccept }: { onAccept: () => void }) => {
 
           <section className={styles.section}>
             <h2 className={styles.sectionTitle}>{t('disclaimerOpenSourceTitle')}</h2>
-            <a className={styles.link} href={GITHUB_HOME} target="_blank" rel="noreferrer">
-              {GITHUB_HOME}
-            </a>
+            <div className={styles.links}>
+              <a className={styles.link} href={GITEE_HOME} target="_blank" rel="noreferrer">
+                {GITEE_HOME}
+              </a>
+              <a className={styles.link} href={GITHUB_HOME} target="_blank" rel="noreferrer">
+                {GITHUB_HOME}
+              </a>
+            </div>
           </section>
         </div>
 

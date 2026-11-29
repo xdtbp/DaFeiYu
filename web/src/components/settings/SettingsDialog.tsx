@@ -11,9 +11,11 @@ import { BackupError, clearHistory, exportHistory } from '../../services/chat/ba
 import { exportLogFile } from '../../services/log.js'
 import {
   checkUpdate,
+  GITEE_HOME,
   GITHUB_HOME,
   GITHUB_OWNER,
   getAppVersion,
+  type UpdateLink,
 } from '../../services/update.js'
 import {
   setWebviewDebug,
@@ -865,7 +867,11 @@ const AboutDialog = ({ onClose }: { onClose: () => void }) => {
   const t = useTranslate()
   const [update, setUpdate] = useState<UpdateState>('idle')
   const [latestVersion, setLatestVersion] = useState('')
-  const [releaseUrl, setReleaseUrl] = useState(GITHUB_HOME)
+  // 两个下载入口：Gitee 在前（国内可达），GitHub 兜底；未检查前指向各自首页
+  const [downloads, setDownloads] = useState<UpdateLink[]>([
+    { source: 'gitee', url: GITEE_HOME },
+    { source: 'github', url: GITHUB_HOME },
+  ])
   // 打开时及时刷新作者头像：通过可用的 api.github.com 解析真实头像地址，避免 github.com 直链加载失败
   const [avatarUrl, setAvatarUrl] = useState(DEV_AVATAR)
 
@@ -914,7 +920,7 @@ const AboutDialog = ({ onClose }: { onClose: () => void }) => {
     try {
       const result = await checkUpdate()
       setLatestVersion(result.version)
-      setReleaseUrl(result.url)
+      setDownloads(result.links)
       setUpdate(result.upToDate ? 'latest' : 'available')
     } catch {
       setUpdate('error')
@@ -944,7 +950,7 @@ const AboutDialog = ({ onClose }: { onClose: () => void }) => {
           onClick={onAvatarTap}
         />
         <div className={styles.aboutName}>{t('aboutDeveloperName')}</div>
-        <a className={styles.aboutProject} href={GITHUB_HOME} target="_blank" rel="noreferrer">
+        <a className={styles.aboutProject} href={GITEE_HOME} target="_blank" rel="noreferrer">
           {t('aboutProject')}
         </a>
         <div className={styles.aboutVersion}>{t('aboutVersion', { version: getAppVersion() })}</div>
@@ -968,9 +974,22 @@ const AboutDialog = ({ onClose }: { onClose: () => void }) => {
           </div>
         ) : null}
         {update === 'available' ? (
-          <a className={styles.aboutUpdate} href={releaseUrl} target="_blank" rel="noreferrer">
-            {t('aboutAvailable', { version: latestVersion })}
-          </a>
+          <div className={styles.aboutUpdate}>
+            <div>{t('aboutAvailable', { version: latestVersion })}</div>
+            <div className={styles.aboutDownloads}>
+              {downloads.map((link) => (
+                <a
+                  key={link.source}
+                  className={styles.aboutDownloadLink}
+                  href={link.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {link.source === 'gitee' ? t('updateViaGitee') : t('updateViaGithub')}
+                </a>
+              ))}
+            </div>
+          </div>
         ) : null}
         {update === 'error' ? (
           <div className={styles.aboutUpdate}>{t('aboutCheckFailed')}</div>

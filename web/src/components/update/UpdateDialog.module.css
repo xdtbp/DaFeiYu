@@ -22,6 +22,14 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+/* 两个下载源竖排：Gitee 主按钮在上 */
+.sources {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 2px;
+}
+
 .actions {
   display: flex;
   align-items: center;
