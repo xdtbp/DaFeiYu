@@ -314,6 +314,19 @@
   }
 }
 
+/* 分组标题：比单元格文字小一号、灰色，用来把开关分成几块 */
+.groupTitle {
+  flex-shrink: 0;
+  margin: 18px 0 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.groupTitleFirst {
+  margin-top: 4px;
+}
+
 .divider {
   flex-shrink: 0;
   width: 1px;
@@ -406,7 +419,7 @@
   .content {
     padding-top: 24px;
     padding-left: 0;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: var(--ds-safe-bottom);
   }
 
   .text {

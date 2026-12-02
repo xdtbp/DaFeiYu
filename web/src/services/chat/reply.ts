@@ -307,11 +307,16 @@ export const toRequestMessages = (
   thinking = prefix?.thinking ?? false,
   latestReminder?: string,
   /** 每条 user 消息在最终 messages 里的下标 + 它的附件；服务端抄写时按此回填归档 id */
-  onUserFiles?: (index: number, files: UserMessage['files']) => void
+  onUserFiles?: (index: number, files: UserMessage['files']) => void,
+  /** Pro 不接受 latest_reminder 角色，为 false 时整条不发 */
+  allowReminder = true
 ): MessageParam[] => {
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
   const appendReminder = (reminder: string | undefined) => {
+    if (!allowReminder) {
+      return
+    }
     // 仅在当前分支首次出现或内容变化时插入快照；缺少快照的消息保持原有内容。
     if (reminder && reminder !== previousReminder) {
       messages.push({ role: 'latest_reminder', content: reminder })

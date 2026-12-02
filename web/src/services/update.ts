@@ -1,10 +1,10 @@
 export const GITHUB_OWNER = 'xdtbp'
-export const GITHUB_REPO = 'DaFeiYu'
+export const GITHUB_REPO = 'deeplink'
 export const GITHUB_HOME = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`
 
 /** Gitee 镜像仓库：国内直连可达，作为默认下载入口 */
 export const GITEE_OWNER = 'xdtbp'
-export const GITEE_REPO = 'dafeiyu'
+export const GITEE_REPO = 'deeplink'
 export const GITEE_HOME = `https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}`
 
 const GITHUB_LATEST = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`
@@ -26,7 +26,7 @@ export const getAppVersion = (): string => {
   } catch {
     /* 回退到默认 */
   }
-  return '0.9.3'
+  return '1.0.0'
 }
 
 /** 语义化版本比较：a > b 返回正数，a < b 返回负数，相等返回 0 */

@@ -25,8 +25,17 @@ import {
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
 import { usePendingDelete } from './pendingDelete.js'
-import { useRelay } from '../relay.js'
-import { fetchRemoteSession, reportSessionDelete, reportSessionPin } from '../syncStore.js'
+import { normalizeUrl, syncServer, useRelay } from '../relay.js'
+import { resolveStorageUrl } from '../relayFiles.js'
+import { coerceRemoteSession } from './coerceRemote.js'
+import {
+  fetchExportPage,
+  fetchRemoteIndex,
+  fetchRemoteSession,
+  recordRemoteRev,
+  reportSessionDelete,
+  reportSessionPin,
+} from '../syncStore.js'
 import {
   applyEvent,
   canContinueReply,
@@ -43,6 +52,17 @@ import {
   type SessionSummary,
   type UserMessage,
 } from './types.js'
+
+/** 用首句提问兜底出会话标题：去掉换行和多余空白，超长截断 */
+const derivedTitle = (text: string): string => {
+  const line = text
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!line) {
+    return ''
+  }
+  return line.length > 24 ? `${line.slice(0, 24)}…` : line
+}
 
 /** deepseek-flash 同时支持深度思考与图片输入 */
 /** 当前选中的官方模型：设置里切换后新建的回复都用它 */
@@ -740,6 +760,288 @@ export const applyRemoteIndex = async (
   }
 }
 
+export type PullAllPhase = 'sessions' | 'scan' | 'files'
+
+export type PullAllProgress = {
+  phase: PullAllPhase
+  total: number
+  done: number
+  saved: number
+  skipped: number
+  failed: number
+}
+
+/** 一次拉取的汇总结果（正文 + 附件各自的成交数） */
+export type PullAllResult = {
+  sessions: { saved: number; skipped: number; failed: number }
+  files: { saved: number; failed: number }
+  /** 数据来源：新中继走整库导出，老中继退回逐条拉 */
+  via: 'export' | 'sessions'
+}
+
+let pullAllRunning = false
+
+/** 正在把全部正文拉回本地 */
+export const isPullingAll = () => pullAllRunning
+
+const emptyPhase = (phase: PullAllPhase, total = 0): PullAllProgress => ({
+  phase,
+  total,
+  done: 0,
+  saved: 0,
+  skipped: 0,
+  failed: 0,
+})
+
+type PendingFile = {
+  /** 本地 files 表的主键（会话里附件自己的 id） */
+  id: string
+  /** 导出接口内嵌的票据地址 */
+  url?: string
+  /** 没有内嵌地址时，用归档 id 现签一张 */
+  storageId?: string
+}
+
+/**
+ * 从会话正文里建「归档 id / 本地 id → 本地 id」的映射。
+ * 服务端写的 payload 里 `files[].id` 本身就是归档 id，本地自己上传的则另存 storageId。
+ */
+const fileIdIndex = (session: Session): Map<string, string> => {
+  const map = new Map<string, string>()
+  for (const message of session.messages) {
+    if (message.role !== 'user') {
+      continue
+    }
+    for (const file of message.files ?? []) {
+      map.set(file.id, file.id)
+      if (file.storageId) {
+        map.set(file.storageId, file.id)
+      }
+    }
+  }
+  return map
+}
+
+/** 把服务端的原始错误翻译成可读原因，失败提示里带上 */
+const pullAllSessionsToLocalImpl = async (
+  onProgress?: (progress: PullAllProgress) => void
+): Promise<PullAllResult> => {
+  const server = syncServer()
+  if (!server) {
+    throw new Error('no-server')
+  }
+  const result: PullAllResult = {
+    sessions: { saved: 0, skipped: 0, failed: 0 },
+    files: { saved: 0, failed: 0 },
+    via: 'export',
+  }
+  let progress = emptyPhase('sessions')
+  const report = () => onProgress?.({ ...progress })
+  const step = () => {
+    progress.done += 1
+    report()
+  }
+
+  const cached = new Set(await db.listFileIds())
+  const localSummaries = new Map(
+    (await db.loadSessionSummaries()).map((item) => [item.id, item.updatedAt || 0])
+  )
+  const pending: PendingFile[] = []
+  const summaries: SessionSummary[] = []
+  const removed: string[] = []
+
+  const absorb = (sessionId: string, raw: Session, updatedAt: number, pinned?: boolean) => {
+    const session: Session = { ...raw, updatedAt: updatedAt || raw.updatedAt }
+    if (pinned !== undefined) {
+      session.pinned = pinned
+    }
+    const localAt = localSummaries.get(sessionId)
+    if (localAt !== undefined && localAt >= session.updatedAt) {
+      result.sessions.skipped += 1
+      progress.skipped += 1
+    } else {
+      result.sessions.saved += 1
+      progress.saved += 1
+    }
+    summaries.push(toSessionSummary(session))
+    return session
+  }
+
+  /* ---------------- 1. 正文 ---------------- */
+  const first = await fetchExportPage(server, '', 50)
+  if (first.ok) {
+    let page = first.page
+    progress = emptyPhase('sessions', page.total ?? page.items.length)
+    report()
+    for (;;) {
+      for (const item of page.items) {
+        if (item.unreadable || !item.payload) {
+          result.sessions.failed += 1
+          progress.failed += 1
+          step()
+          continue
+        }
+        const raw = coerceRemoteSession(item.payload, item.id)
+        if (!raw) {
+          result.sessions.failed += 1
+          progress.failed += 1
+          step()
+          continue
+        }
+        recordRemoteRev(server.id, item.id, item.rev ?? 1, item.updatedAt ?? raw.updatedAt)
+        const stale =
+          (localSummaries.get(item.id) ?? 0) < (item.updatedAt ?? raw.updatedAt ?? 0)
+        const session = absorb(item.id, raw, item.updatedAt ?? raw.updatedAt, item.pinned)
+        // 附件不管会话新旧都要看：本地会话可能早就有了，图片却没下过
+        const index = fileIdIndex(session)
+        for (const file of item.files ?? []) {
+          // archived === false：归档里没有原件，别浪费时间
+          if (file.archived === false || !file.url) {
+            continue
+          }
+          const localId = index.get(file.id)
+          if (!localId || cached.has(localId)) {
+            continue
+          }
+          cached.add(localId)
+          // 导出里的票据是相对路径，得拼上中继地址
+          const url = /^https?:\/\//i.test(file.url) ? file.url : `${normalizeUrl(server.url)}${file.url}`
+          pending.push({ id: localId, url })
+        }
+        if (stale) {
+          await db.saveSession(session).catch(db.reportStorageError('pull all sessions'))
+        }
+        step()
+      }
+      if (!page.hasMore || !page.cursor) {
+        break
+      }
+      const next = await fetchExportPage(server, page.cursor, 50)
+      if (!next.ok) {
+        break
+      }
+      page = next.page
+    }
+  } else if (first.unsupported) {
+    /* 老中继：没有整库导出，退回「索引 + 逐条正文」 */
+    result.via = 'sessions'
+    const index = await fetchRemoteIndex(server)
+    if (!index) {
+      throw new Error('index-failed')
+    }
+    const alive = index.sessions.filter((entry) => !entry.deleted)
+    removed.push(...index.sessions.filter((entry) => entry.deleted).map((entry) => entry.id))
+    progress = emptyPhase('sessions', alive.length)
+    report()
+    let cursor = 0
+    const worker = async () => {
+      for (;;) {
+        const entry = alive[cursor]
+        cursor += 1
+        if (!entry) {
+          return
+        }
+        if (getStreamController(entry.id) || unsavedSessions.has(entry.id)) {
+          result.sessions.skipped += 1
+          progress.skipped += 1
+        } else {
+          const remote = await fetchRemoteSession(entry.id)
+          if (!remote) {
+            result.sessions.failed += 1
+            progress.failed += 1
+          } else {
+            const stale = (localSummaries.get(entry.id) ?? 0) < (remote.updatedAt || 0)
+            const session = absorb(entry.id, remote, remote.updatedAt, entry.pinned)
+            for (const message of session.messages) {
+              if (message.role !== 'user') {
+                continue
+              }
+              for (const file of message.files ?? []) {
+                if (!file.storageId || cached.has(file.id)) {
+                  continue
+                }
+                cached.add(file.id)
+                pending.push({ id: file.id, storageId: file.storageId })
+              }
+            }
+            if (stale) {
+              await db.saveSession(session).catch(db.reportStorageError('pull all sessions'))
+            }
+          }
+        }
+        step()
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, alive.length) }, worker))
+  } else {
+    throw new Error('export-failed')
+  }
+
+  /* ---------------- 2. 附件 ---------------- */
+  progress = emptyPhase('files', pending.length)
+  report()
+  let fileCursor = 0
+  const fileWorker = async () => {
+    for (;;) {
+      const target = pending[fileCursor]
+      fileCursor += 1
+      if (!target) {
+        return
+      }
+      const url = target.url ?? (target.storageId ? await resolveStorageUrl(target.storageId) : null)
+      let done = false
+      if (url) {
+        try {
+          const response = await fetch(url)
+          if (response.ok) {
+            const blob = await response.blob()
+            await db.saveFiles([{ id: target.id, blob }])
+            done = true
+          }
+        } catch (error) {
+          log.warn('sync', '附件下载失败', { id: target.id, error: String(error) })
+        }
+      }
+      if (done) {
+        progress.saved += 1
+        result.files.saved += 1
+      } else {
+        progress.failed += 1
+        result.files.failed += 1
+      }
+      step()
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, pending.length) }, fileWorker))
+
+  if (summaries.length > 0 || removed.length > 0) {
+    await applyRemoteIndex(summaries, removed)
+  }
+  log.info('sync', '全部拉取完成', result)
+  return result
+}
+
+/**
+ * 整库拉取：正文 + 附件。
+ *
+ * 新中继（v2.8.0+）用 `sync/export` 分页导出，一页 50 条、附件票据内嵌，
+ * 1475 次请求压到 30 次左右；老中继没有这个接口时自动退回逐条拉取。
+ * 只有用户点按钮才跑，幂等：已经拉过的会话和附件会跳过。
+ */
+export const pullAllSessionsToLocal = async (
+  onProgress?: (progress: PullAllProgress) => void
+): Promise<PullAllResult> => {
+  if (pullAllRunning) {
+    throw new Error('already-running')
+  }
+  pullAllRunning = true
+  try {
+    return await pullAllSessionsToLocalImpl(onProgress)
+  } finally {
+    pullAllRunning = false
+  }
+}
+
 /**
  * 拉一次单个会话的最新正文。
  * 用于两种情况：实时事件说当前打开的会话变了；索引显示本地正文比摘要旧。
@@ -1406,10 +1708,20 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       try {
         const prepared = await prepareFiles(sessionId, request, controller.signal)
         preparing = false
+        const requestSettings = useSettings.getState()
+        const model = initial.model ?? currentModel()
+        /**
+         * Pro 不支持三样东西，带上任何一个都会被上游 400 拒掉：
+         * `deepseek_web_search` / `deepseek_read_url` 工具、标题生成、`latest_reminder` 角色。
+         * 其余模型照旧，所以这里按模型屏蔽。
+         */
+        const supportsServerTools = model !== 'deepseek-v4-pro'
         // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
-        const latestReminder = prepared.prefix
-          ? prepared.prefix.latestReminder
-          : createLatestReminder(useSettings.getState())
+        const latestReminder = !supportsServerTools
+          ? undefined
+          : prepared.prefix
+            ? prepared.prefix.latestReminder
+            : createLatestReminder(useSettings.getState())
         reply = { ...reply, latestReminder }
         updateReply(sessionId, reply)
         persist(sessionId)
@@ -1425,11 +1737,11 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             if (ids.some(Boolean)) {
               attachmentMap[String(index)] = ids
             }
-          }
+          },
+          supportsServerTools
         )
-        const requestSettings = useSettings.getState()
         const payload = {
-          model: initial.model ?? currentModel(),
+          model,
           system: SYSTEM_PROMPT,
           messages,
           thinking: { type: initial.thinking ? 'enabled' as const : 'disabled' as const },
@@ -1438,8 +1750,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             : {}),
           ...(requestSettings.maxTokens ? { max_tokens: requestSettings.maxTokens } : {}),
           safety_check: SAFETY_CHECK,
-          tools: serverTools(initial.search ?? false),
-          ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
+          tools: supportsServerTools ? serverTools(initial.search ?? false) : [],
+          ...(supportsServerTools && titleRequests.has(controller) ? { title: { enabled: true } } : {}),
         }
         const blockIndexes = new Map<number, number>()
         // 中继续推：一轮回答只用一个流 id，断线后用 Last-Event-ID 补帧，不重发请求
@@ -1600,6 +1912,17 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         Object.entries(state.streaming).filter(([id]) => id !== sessionId)
       ),
     }))
+    // 服务端没给标题（Pro 不支持标题生成，或老服务端）时用第一句提问兜底，
+    // 否则侧边栏一直显示「未命名对话」
+    const finished = getSession(sessionId)
+    if (reply.status === 'done' && finished && !finished.title) {
+      const firstAsk = finished.messages.find((message) => message.role === 'user')
+      const text = firstAsk && typeof firstAsk.content === 'string' ? firstAsk.content : ''
+      const title = derivedTitle(text)
+      if (title) {
+        updateSession(sessionId, (session) => (session.title ? session : { ...session, title }))
+      }
+    }
     persist(sessionId)
     // 每次正常输出完毕后刷新一次余额，让侧边栏余额与本次消耗保持同步
     if (reply.status === 'done') {

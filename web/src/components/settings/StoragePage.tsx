@@ -9,9 +9,7 @@ import {
 import { useChatStore } from '../../services/chat/store.js'
 import { syncServer } from '../../services/relay.js'
 import {
-  backupsBytes,
   fetchServerStorage,
-  STORAGE_RULE,
   type ServerStorage,
   type StorageFetchErrorCode,
 } from '../../services/relayStorage.js'
@@ -100,11 +98,12 @@ export const StoragePage = ({
     void refresh()
   }, [refresh])
 
-  const localBytes = usage ? usage.sessions + usage.localFiles : 0
-  const cacheBytes = usage?.cachedFiles ?? 0
+  // 附件单独一档：本地独有的原件 + 从服务器拉下来的副本都算「附件」
+  const localBytes = usage?.sessions ?? 0
+  const attachBytes = usage ? usage.localFiles + usage.cachedFiles : 0
   const serverBytes = server.status === 'ok' ? server.data.totalLive : 0
-  const total = localBytes + cacheBytes + serverBytes
-  const max = Math.max(localBytes, serverBytes, cacheBytes, 1)
+  const total = localBytes + attachBytes + serverBytes
+  const max = Math.max(localBytes, serverBytes, attachBytes, 1)
   const serverValue = (value: string): string =>
     server.status === 'loading' ? '…' : server.status === 'error' ? t(errorKeys[server.code]) : value
 
@@ -128,7 +127,7 @@ export const StoragePage = ({
     }
     setConfirming(null)
     confirmRef.current.kind = null
-    if (cacheBytes === 0) {
+    if (attachBytes === 0) {
       showToast({ key: 'storageCacheEmpty' })
       return
     }
@@ -180,7 +179,7 @@ export const StoragePage = ({
                 cy="50"
                 r="42"
                 className={styles.storageDialCache}
-                strokeDasharray={`${(cacheBytes / Math.max(total, 1)) * 264} 264`}
+                strokeDasharray={`${(attachBytes / Math.max(total, 1)) * 264} 264`}
                 strokeDashoffset={-((localBytes + serverBytes) / Math.max(total, 1)) * 264}
               />
               <circle
@@ -203,14 +202,14 @@ export const StoragePage = ({
               <b>{usage ? formatBytes(localBytes) : '…'}</b>
             </div>
             <div className={styles.storageLegendRow}>
+              <i className={styles.dotCache} />
+              <span>{t('storageAttachments')}</span>
+              <b>{usage ? formatBytes(attachBytes) : '…'}</b>
+            </div>
+            <div className={styles.storageLegendRow}>
               <i className={styles.dotServer} />
               <span>{t('storageServer')}</span>
               <b>{serverValue(formatBytes(serverBytes))}</b>
-            </div>
-            <div className={styles.storageLegendRow}>
-              <i className={styles.dotCache} />
-              <span>{t('storageCache')}</span>
-              <b>{usage ? formatBytes(cacheBytes) : '…'}</b>
             </div>
           </div>
         </div>
@@ -218,7 +217,7 @@ export const StoragePage = ({
         <div className={styles.storageSection}>
           <div className={styles.storageHead}>
             <span>{t('storageChatData')}</span>
-            <strong>{usage ? formatBytes(localBytes + cacheBytes + serverBytes) : t('storageCounting')}</strong>
+            <strong>{usage ? formatBytes(total) : t('storageCounting')}</strong>
           </div>
           <div className={styles.storageSub}>{t('storageChatDataHint')}</div>
         </div>
@@ -227,11 +226,9 @@ export const StoragePage = ({
           <div className={styles.storageSection}>
             <div className={styles.storageHead}>
               <span>{t('storageServer')}</span>
-              <strong>{formatBytes(server.data.totalLive)}</strong>
+              <strong>{formatBytes(serverBytes)}</strong>
             </div>
             <div className={styles.storageSub}>
-              {STORAGE_RULE}
-              {' · '}
               {server.data.scope === 'global' ? t('storageScopeGlobal') : t('storageScopeSelf')}
             </div>
 
@@ -240,13 +237,10 @@ export const StoragePage = ({
                 <span>{t('storageChatPayload')}</span>
                 <b>{formatBytes(server.data.chat.payloadBytes)}</b>
               </div>
-              <Bar ratio={server.data.chat.payloadBytes / Math.max(server.data.totalLive, 1)} tone="server" />
+              <Bar ratio={server.data.chat.payloadBytes / Math.max(serverBytes, 1)} tone="server" />
               <div className={styles.storageSub}>
-                {server.data.chat.sessions} · {t('storageDatabaseBytes')}{' '}
-                {formatBytes(server.data.chat.databaseBytes)} · {t('storageTrash')}{' '}
-                {server.data.chat.trashSessions}
+                {t('storageSessionCount', { count: String(server.data.chat.sessions) })}
               </div>
-              <div className={styles.storageSub}>{t('storageChatPayloadHint')}</div>
             </div>
 
             <div className={styles.storageMetric}>
@@ -254,34 +248,11 @@ export const StoragePage = ({
                 <span>{t('storageAttachments')}</span>
                 <b>{formatBytes(server.data.attachments.physicalBytes)}</b>
               </div>
-              <Bar ratio={server.data.attachments.physicalBytes / Math.max(server.data.totalLive, 1)} tone="server" />
+              <Bar ratio={server.data.attachments.physicalBytes / Math.max(serverBytes, 1)} tone="server" />
               <div className={styles.storageSub}>
-                {server.data.attachments.physicalFiles} · {t('storageLogicalBytes')}{' '}
-                {formatBytes(server.data.attachments.logicalBytes)}
+                {t('storageFileCount', { count: String(server.data.attachments.physicalFiles) })}
               </div>
-              <div className={styles.storageSub}>{t('storageAttachmentsHint')}</div>
             </div>
-
-            <div className={styles.storageMetricHead}>
-              <span>{t('storageTotalLive')}</span>
-              <b>{formatBytes(server.data.totalLive)}</b>
-            </div>
-            <div className={styles.storageMetricHead}>
-              <span>{t('storageBackups')}</span>
-              <b>{formatBytes(backupsBytes(server.data))}</b>
-            </div>
-            <div className={styles.storageSub}>
-              {server.data.backups.dbFiles} db · {server.data.backups.blobFiles} blobs · {t('storageBackupsHint')}
-            </div>
-            <div className={styles.storageMetricHead}>
-              <span>{t('storageTotalWithBackups')}</span>
-              <b>{formatBytes(server.data.totalWithBackups)}</b>
-            </div>
-            {server.data.tmp.bytes > 0 && (
-              <div className={styles.storageSub}>
-                {t('storageTmp')} {formatBytes(server.data.tmp.bytes)}
-              </div>
-            )}
           </div>
         )}
 
@@ -291,15 +262,20 @@ export const StoragePage = ({
             <strong>{usage ? formatBytes(localBytes) : '…'}</strong>
           </div>
           <Bar ratio={localBytes / max} tone="brand" />
-          <div className={styles.storageSub}>{usage ? `${usage.sessionCount} 个会话` : ''}</div>
+          <div className={styles.storageSub}>
+            {usage ? t('storageSessionCount', { count: String(usage.sessionCount) }) : ''}
+          </div>
         </div>
 
         <div className={styles.storageSection}>
           <div className={styles.storageHead}>
-            <span>{t('storageCache')}</span>
-            <strong>{usage ? formatBytes(cacheBytes) : '…'}</strong>
+            <span>{t('storageAttachments')}</span>
+            <strong>{usage ? formatBytes(attachBytes) : '…'}</strong>
           </div>
-          <Bar ratio={cacheBytes / max} tone="cache" />
+          <Bar ratio={attachBytes / max} tone="cache" />
+          <div className={styles.storageSub}>
+            {usage ? t('storageFileCount', { count: String(usage.fileCount) }) : ''}
+          </div>
           <div className={styles.storageSub}>{t('storageClearCacheHint')}</div>
           <button
             type="button"
@@ -307,7 +283,7 @@ export const StoragePage = ({
             disabled={busy !== null}
             onClick={() => void clearCache()}
           >
-            {confirming === 'cache' ? t('storageConfirm') : t('storageClearCache')}
+            {confirming === 'cache' ? t('storageConfirm') : t('storageClearAttachments')}
             <span>{t('storageRun')}</span>
           </button>
         </div>
@@ -315,7 +291,7 @@ export const StoragePage = ({
         <div className={styles.storageSection}>
           <div className={styles.storageHead}>
             <span>{t('storageClearLocal')}</span>
-            <strong>{usage ? formatBytes(localBytes) : '…'}</strong>
+            <strong>{usage ? formatBytes(total) : '…'}</strong>
           </div>
           <div className={styles.storageSub}>{t('storageClearLocalHint')}</div>
           <button

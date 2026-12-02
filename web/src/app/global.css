@@ -52,3 +52,16 @@ body.change-theme *::after {
     overscroll-behavior-y: none;
   }
 }
+
+/* 安全区：原生壳里系统栏/手势条由 MainActivity 内边距处理，
+   CSS 再吃 env() 就会双重让位——某些 ROM（vivo）在没配 viewport-fit=cover
+   时也返回非 0 的 safe-area，把输入框顶得离底边很远。 */
+:root {
+  --ds-safe-top: env(safe-area-inset-top, 0px);
+  --ds-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+html[data-ds-native] {
+  --ds-safe-top: 0px;
+  --ds-safe-bottom: 0px;
+}

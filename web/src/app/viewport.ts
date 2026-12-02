@@ -43,10 +43,19 @@ export const usePreventPageScroll = (enabled: boolean) => {
 }
 
 /**
+ * 是否在原生壳里（Android WebView）。壳里键盘和系统栏都由 MainActivity 用内边距处理，
+ * WebView 本身就会被压小，100% 高度天然等于可见高度，JS 再收窄一次只会制造残影。
+ */
+export const hasNativeShell = (): boolean =>
+  typeof window !== 'undefined' &&
+  Boolean((window as unknown as { AndroidApp?: unknown }).AndroidApp)
+
+/**
  * 移动端兜底：仅当「键盘浮层」压住页面（视觉视口明显小于布局视口）时才收窄容器。
  *
- * 原生壳里键盘高度由 MainActivity 以 WebView 内边距实现，WebView 视口本身会被压缩，
- * 此时 100% 高度就是可见高度，这里不会介入——避免两套逻辑叠加导致内容上下跳动。
+ * 原生壳里**必须关掉**（见 `hasNativeShell`）：壳里 `setKeyboardResize(false)`
+ * 时窗口不缩、视觉视口变小，这里会把 `--app-viewport-height` 写成键盘高度；
+ * 一旦收起键盘时漏掉一次 resize 事件，帧就永远是矮的——底部留一条白，看起来像输入框悬在半空。
  */
 export const useMobileViewport = (enabled: boolean) => {
   const frameRef = useRef<HTMLDivElement>(null)
@@ -86,16 +95,28 @@ export const useMobileViewport = (enabled: boolean) => {
     }
 
     update()
+    // 失焦 / 切后台也要复核一次：WebView 收起键盘时不一定补发 resize，
+    // 漏一次就会把键盘高度留在 --app-viewport-height 里
+    const recheck = () => {
+      window.setTimeout(() => {
+        update()
+        scheduleFrame()
+      }, 250)
+    }
     viewport?.addEventListener('resize', schedule)
     viewport?.addEventListener('scroll', schedule)
     window.addEventListener('resize', schedule)
     window.addEventListener('orientationchange', schedule)
+    window.addEventListener('focusout', recheck)
+    document.addEventListener('visibilitychange', recheck)
     return () => {
       cancelAnimationFrame(animationFrame)
       viewport?.removeEventListener('resize', schedule)
       viewport?.removeEventListener('scroll', schedule)
       window.removeEventListener('resize', schedule)
       window.removeEventListener('orientationchange', schedule)
+      window.removeEventListener('focusout', recheck)
+      document.removeEventListener('visibilitychange', recheck)
       reset()
     }
   }, [enabled])

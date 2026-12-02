@@ -21,22 +21,48 @@ const APK = 'ds-app/app/build/outputs/apk/debug/app-debug.apk'
 const ASSET_NAME = `DaFeiYu-v${VERSION}.apk`
 
 const api = async (p, init = {}) => {
-  const res = await fetch(`https://api.github.com${p}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${TOKEN}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'Content-Type': 'application/json',
-      ...(init.headers ?? {}),
-    },
-  })
-  const text = await res.text()
-  let json = null
-  try { json = text ? JSON.parse(text) : null } catch { json = text }
-  if (!res.ok) throw new Error(`${init.method ?? 'GET'} ${p} → ${res.status} ${text.slice(0, 300)}`)
-  return json
+  // 弱网环境（国内直连/代理）常见连接超时与 ECONNRESET，同一请求重试几次，
+  // blob 创建是幂等的（相同内容相同 sha），重试不会产生重复数据
+  let lastError = null
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) {
+      await new Promise((r) => setTimeout(r, 2000 * 2 ** (attempt - 1)))
+    }
+    try {
+      const res = await fetch(`https://api.github.com${p}`, {
+        ...init,
+        headers: {
+          Authorization: `Bearer ${TOKEN}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
+          ...(init.headers ?? {}),
+        },
+      })
+      const text = await res.text()
+      let json = null
+      try { json = text ? JSON.parse(text) : null } catch { json = text }
+      if (!res.ok) {
+        // 4xx 是请求本身的问题（400/401/403…），重试无意义
+        if (res.status >= 500) {
+          lastError = new Error(`${init.method ?? 'GET'} ${p} → ${res.status} ${text.slice(0, 300)}`)
+          continue
+        }
+        throw new Error(`${init.method ?? 'GET'} ${p} → ${res.status} ${text.slice(0, 300)}`)
+      }
+      return json
+    } catch (error) {
+      if (error instanceof TypeError) {
+        // fetch 网络层失败（超时/重置），可重试
+        lastError = error
+        continue
+      }
+      throw error
+    }
+  }
+  throw lastError ?? new Error('请求失败')
 }
+
 
 // 1. 当前 head
 const ref = await api(`/repos/${OWNER}/${REPO}/git/ref/heads/${BRANCH}`)
@@ -90,8 +116,9 @@ const body = [
   '',
   '---',
   '',
-  `- Gitee（国内优先）：https://gitee.com/xdtbp/dafeiyu/releases/tag/v${VERSION}`,
-  `- GitHub：https://github.com/${OWNER}/${REPO}/releases/tag/v${VERSION}`,
+  `- 新仓库（GitHub）：https://github.com/xdtbp/deeplink`,
+  `- 新仓库（Gitee，国内）：https://gitee.com/xdtbp/deeplink`,
+  `- 本页（旧仓库存档）：https://github.com/${OWNER}/${REPO}/releases/tag/v${VERSION}`,
 ].join('\n')
 const release = await api(`/repos/${OWNER}/${REPO}/releases`, {
   method: 'POST',

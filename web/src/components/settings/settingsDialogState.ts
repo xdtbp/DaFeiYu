@@ -14,6 +14,7 @@ export type SettingsPage =
   | { key: 'image-compress' }
   | { key: 'chat-compress' }
   | { key: 'relay' }
+  | { key: 'sync-attach' }
   | { key: 'relay-edit'; relayId: string | null }
   | { key: 'storage' }
 

@@ -165,6 +165,7 @@
   "web/src/components/settings/Settings.module.css.d.ts",
   "web/src/components/settings/SettingsDialog.tsx",
   "web/src/components/settings/StoragePage.tsx",
+  "web/src/components/settings/pullAllState.ts",
   "web/src/components/settings/settingsDialogState.ts",
   "web/src/components/settings/settingsIcons.tsx",
   "web/src/components/settings/useApiKeyForm.ts",

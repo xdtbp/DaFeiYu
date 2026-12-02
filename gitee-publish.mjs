@@ -41,8 +41,9 @@ const releaseBody = [
   '',
   '---',
   '',
-  `- Gitee：https://gitee.com/${OWNER}/${REPO}/releases/tag/v${VERSION}`,
-  `- GitHub：https://github.com/${OWNER}/DaFeiYu/releases/tag/v${VERSION}`,
+  `- 新仓库（Gitee）：https://gitee.com/xdtbp/deeplink`,
+  `- 新仓库（GitHub）：https://github.com/xdtbp/deeplink`,
+  `- 本页（旧仓库存档）：https://gitee.com/${OWNER}/${REPO}/releases/tag/v${VERSION}`,
 ].join('\n')
 
 // 令牌走 http.extraheader，不写进 remote URL，避免报错时把令牌打进日志

@@ -11,6 +11,17 @@
 
 > ⚠️ 第三方开源项目，**与 DeepSeek 官方无关**，未获得官方背书。项目名称与图标仅用于说明用途，正式分发前建议替换为自有素材（详见[免责声明](#免责声明)）。
 
+> ## 📦 项目已迁移
+>
+> 本仓库（`xdtbp/DaFeiYu` / `xdtbp/dafeiyu`）即日起**停止更新**，仅保留历史 Release 供老用户下载。
+> 项目已迁移到新仓库，后续所有版本、文档与 Issue 都在新地址：
+>
+> - GitHub：<https://github.com/xdtbp/deeplink>
+> - Gitee（国内）：<https://gitee.com/xdtbp/deeplink>
+>
+> **老用户升级**：直接安装新仓库 Releases 里的最新 APK 即可覆盖安装，数据与配置不受影响；应用内的「检查更新」自 v1.0.0 起也已指向新仓库。
+
+
 ## 截图
 
 |                       对话                       |                      侧边栏                      |                     搜索历史                     |
@@ -35,7 +46,7 @@
 
 ## 下载安装
 
-从 [Releases](https://github.com/xdtbp/DaFeiYu/releases) 下载最新 APK 安装即可，支持 Android 8.0 及以上。
+从 [Releases](https://github.com/xdtbp/deeplink/releases)（GitHub）或 [Gitee Releases](https://gitee.com/xdtbp/deeplink/releases)（国内推荐）下载最新 APK 安装即可，支持 Android 8.0 及以上。
 
 应用界面跑在系统 WebView 里，脚本已按 Chrome 49 语法编译并补齐内置 API，因此 **Android 8（出厂 WebView 58）起可以正常使用**。需要说明的是：WebView 低于 84（2017-2020 年间的出厂版本）时，`flex gap` 不被支持，部分元素间距会消失，排版不如新版整齐——建议在应用商店把「Android System WebView」更新到最新。
 

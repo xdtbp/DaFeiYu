@@ -3,7 +3,8 @@ import { useTranslate } from '../i18n/index.js'
 import { setAuthRoute, useSettings } from '../services/settings.js'
 import { useAccount } from '../services/account.js'
 import { setupAccount } from '../services/account.js'
-import { useIsMobile, useMobileViewport, usePreventPageScroll } from './viewport.js'
+import { hasNativeShell, useIsMobile, useMobileViewport, usePreventPageScroll } from './viewport.js'
+import { keyboardVisible } from '../services/keyboard.js'
 import {
   bindChatPersistence,
   continueReply,
@@ -92,7 +93,8 @@ export const App = () => {
   const sessionLoadError = useChatStore((state) =>
     state.activeId === null ? false : state.sessionLoadErrors[state.activeId] === true
   )
-  const frameRef = useMobileViewport(isMobile)
+  // 原生壳的键盘/系统栏由 MainActivity 处理，JS 不再二次收窄
+  const frameRef = useMobileViewport(isMobile && !hasNativeShell())
   const streaming = useChatStore((state) =>
     state.activeId === null ? false : Object.hasOwn(state.streaming, state.activeId)
   )
@@ -217,6 +219,21 @@ export const App = () => {
       return selection !== null && selection.toString().trim().length > 0
     }
 
+    /**
+     * 正在输入（键盘弹起 + 焦点在输入框里）时不抢手势：
+     * 这时候横滑多半是要移动光标或选词，拉出抽屉会顺手把键盘收掉。
+     */
+    const isTyping = () => {
+      if (!keyboardVisible()) {
+        return false
+      }
+      const active = document.activeElement
+      return (
+        active instanceof Element &&
+        active.closest('input, textarea, [contenteditable="true"]') !== null
+      )
+    }
+
     let baseOpen = false
     let dragging = false
 
@@ -233,6 +250,7 @@ export const App = () => {
       // 有弹层 / 预览 / 设置时不抢手势
       blocked =
         hasTextSelection() ||
+        isTyping() ||
         ownsHorizontalGesture(event.target) ||
         document.querySelector('[role="dialog"], [data-ds-no-swipe]') !== null
     }

@@ -49,11 +49,40 @@ export const AccountFooter = () => {
     }
   }, [apiKey, apiBalance.refresh])
 
+  const signedIn = status === 'signed-in'
+  /**
+   * 用户在「用户信息」里选了本地/中继身份并且填了名字：侧边栏就显示这个人，
+   * 不再催着登录 DSH 账号——本地账号本来就是可用状态，没有登录这回事。
+   */
+  const customIdentity = localIdentity
+    ? Boolean(localNickname || localAvatar)
+    : Boolean(relayIdentity)
+  if (!signedIn && customIdentity) {
+    return (
+      <div className={styles.account}>
+        <span className={styles.avatar}>
+          {displayAvatar ? (
+            <img src={displayAvatar} alt="" className={styles.avatarImage} />
+          ) : (
+            <span className={styles.avatarFallback}>
+              {(displayName || 'D').slice(0, 1).toUpperCase()}
+            </span>
+          )}
+        </span>
+        <span className={styles.accountText}>
+          <span className={styles.accountName}>{displayName}</span>
+          <span className={styles.accountMeta}>
+            {localIdentity ? t('profileLocal') : (relayIdentity?.name ?? '')}
+          </span>
+        </span>
+      </div>
+    )
+  }
+
   if (!hasNativeAccount()) {
     return null
   }
 
-  const signedIn = status === 'signed-in'
   const hasKey = Boolean(apiKey)
   const accountAmount = totalBalance([...balance, ...bonus])
   const apiText = apiBalance.loading

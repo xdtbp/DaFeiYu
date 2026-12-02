@@ -64,11 +64,14 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     (state) => sessionId !== null && Object.hasOwn(state.streaming, sessionId)
   )
   const thinking = useSettings((state) => state.thinking)
+  // Pro 不支持服务端工具（搜索 / 读链接），搜索按钮置灰并说明
+  const proModel = useSettings((state) => state.model) === 'deepseek-v4-pro'
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
   const search = useSettings((state) => state.search)
-  // 网页搜索接口被禁用时，按钮保留但不可用；已开启的搜索自动关掉
-  const searchDisabled = useRelay((state) => state.routes.search.target === 'disabled')
+  // 网页搜索接口被禁用、或当前模型不支持服务端工具时，按钮保留但不可用；已开启的搜索自动关掉
+  const searchBlocked = useRelay((state) => state.routes.search.target === 'disabled')
+  const searchDisabled = searchBlocked || proModel
   useEffect(() => {
     if (searchDisabled && search) {
       setSearch(false)
@@ -412,7 +415,15 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
             </button>
           </Tooltip>
-          <Tooltip content={searchDisabled ? t('searchDisabledTip') : t('deactivatedSearchTooltip')}>
+          <Tooltip
+            content={
+              proModel
+                ? t('searchProUnavailable')
+                : searchBlocked
+                  ? t('searchDisabledTip')
+                  : t('deactivatedSearchTooltip')
+            }
+          >
             <button
               type="button"
               className={clsx(styles.toggle, search && styles.selected, searchDisabled && styles.toggleDisabled)}
@@ -420,7 +431,11 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               aria-pressed={search}
               aria-disabled={searchDisabled}
               onClick={() => {
-                if (searchDisabled) {
+                if (proModel) {
+                  showToast({ key: 'searchProUnavailable' })
+                  return
+                }
+                if (searchBlocked) {
                   showToast({ key: 'searchDisabledTip' })
                   return
                 }

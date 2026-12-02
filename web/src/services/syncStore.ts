@@ -105,6 +105,119 @@ export const reportSessionPin = async (id: string, pinned: boolean): Promise<boo
   }
 }
 
+/** 记下服务端 rev，之后 push 才有正确的基线 */
+export const recordRemoteRev = (
+  serverId: string,
+  id: string,
+  rev: number,
+  updatedAt: number
+) => {
+  const revs = readRevs(serverId)
+  revs[id] = { rev, updatedAt }
+  writeRevs(serverId, revs)
+}
+
+/** 整库导出（中继 v2.8.0）：一页 N 条会话，附件票据直接内嵌 */
+export type ExportFile = {
+  /** 服务端归档 id */
+  id: string
+  name?: string
+  mime?: string
+  size?: number
+  isImage?: boolean
+  /** false 表示归档里没有原件（旧占位/已删），不要重试 */
+  archived?: boolean
+  /** 可直接 GET 的票据地址 */
+  url?: string
+  expiresAt?: number
+}
+
+export type ExportItem = {
+  id: string
+  rev: number
+  updatedAt: number
+  title?: string
+  pinned?: boolean
+  size?: number
+  payload?: Session | null
+  files?: ExportFile[]
+  /** 服务端解码失败，payload 不可用 */
+  unreadable?: boolean
+}
+
+export type ExportPage = {
+  items: ExportItem[]
+  cursor: string
+  hasMore: boolean
+  count?: number
+  total?: number
+}
+
+export type ExportPageResult =
+  | { ok: true; page: ExportPage }
+  /** 老版本中继没有这个接口（404/501），调用方退回逐条拉取 */
+  | { ok: false; unsupported: true }
+  | { ok: false; unsupported: false }
+
+export const fetchExportPage = async (
+  server: RelayServer,
+  cursor = '',
+  limit = 50
+): Promise<ExportPageResult> => {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (cursor) {
+    query.set('cursor', cursor)
+  }
+  try {
+    const response = await relayFetch(server, `/api/v1/sync/export?${query.toString()}`)
+    if (response.status === 404 || response.status === 501) {
+      return { ok: false, unsupported: true }
+    }
+    if (!response.ok) {
+      log.warn('sync', '整库导出被拒绝', { status: response.status })
+      return { ok: false, unsupported: false }
+    }
+    const body = (await response.json()) as Partial<ExportPage>
+    return {
+      ok: true,
+      page: {
+        items: Array.isArray(body.items) ? body.items : [],
+        cursor: typeof body.cursor === 'string' ? body.cursor : '',
+        hasMore: body.hasMore === true,
+        count: body.count,
+        total: body.total,
+      },
+    }
+  } catch (error) {
+    log.warn('sync', '整库导出失败', { error: String(error) })
+    return { ok: false, unsupported: false }
+  }
+}
+
+/** 批量签票据：导出时内嵌的票据过期后用它补签 */
+export const fetchFileTickets = async (
+  server: RelayServer,
+  ids: string[]
+): Promise<Record<string, string>> => {
+  if (ids.length === 0) {
+    return {}
+  }
+  try {
+    const response = await relayFetch(server, '/api/v1/files/tickets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, type: 'inline' }),
+    })
+    if (!response.ok) {
+      return {}
+    }
+    const body = (await response.json()) as { urls?: Record<string, string> }
+    return body.urls ?? {}
+  } catch {
+    return {}
+  }
+}
+
 /** 索引同步：只拿侧边栏摘要，不含正文 */
 export type RemoteIndexEntry = {
   id: string

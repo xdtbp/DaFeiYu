@@ -54,6 +54,7 @@ import { ApiKeyField, useApiKeyEditor } from './ApiKeyField.js'
 import { BalanceCard } from './BalanceCard.js'
 import { useLocalProfile, readAvatar } from '../../services/localProfile.js'
 import { RelayEditPage, RelayListPage, RoutesPage, SubPage } from './RelayPages.js'
+import { usePullAll } from './pullAllState.js'
 import { StoragePage } from './StoragePage.js'
 import { ChatImageCompressPage, ImageCompressPage } from './CompressPages.js'
 import { useImageCompress } from '../../services/imageCompress.js'
@@ -242,12 +243,14 @@ const SettingsContent = () => {
               <HistoryProgress kind="import" />
               <ExportHistory disabled={historyBusy} />
               <HistoryProgress kind="export" />
-              <CompressSetting onOpen={() => pushSettingsPage({ key: 'image-compress' })} />
-              <ChatCompressSetting onOpen={() => pushSettingsPage({ key: 'chat-compress' })} />
-              <RelaySetting onOpen={() => pushSettingsPage({ key: 'relay' })} />
-              <SyncServerSetting />
-              <ServerModeSetting />
-              <AlwaysSyncSetting />
+              <SettingCell
+                icon={<IconSettingSync />}
+                label={t('settingsSyncAttach')}
+                status={null}
+                description={t('settingsSyncAttachDesc')}
+                action={<SubPageLink />}
+                onClick={() => pushSettingsPage({ key: 'sync-attach' })}
+              />
               <SettingCell
                 icon={<IconSettingSliders />}
                 label={t('settingsStorageUsage')}
@@ -291,6 +294,27 @@ const SettingsContent = () => {
                 >
                   <ReasoningSetting />
                   <MaxTokensSetting />
+                </SubPage>
+              )
+            }
+            if (page.key === 'sync-attach') {
+              return (
+                <SubPage
+                  key="sync-attach"
+                  title={t('settingsSyncAttach')}
+                  onBack={popSettingsPage}
+                  closing={closing}
+                  zIndex={zIndex}
+                >
+                  <GroupTitle label={t('settingsGroupRelay')} first />
+                  <RelaySetting onOpen={() => pushSettingsPage({ key: 'relay' })} />
+                  <SyncServerSetting />
+                  <ServerModeSetting />
+                  <PullAllSetting />
+                  <AlwaysSyncSetting />
+                  <GroupTitle label={t('settingsGroupImage')} />
+                  <CompressSetting onOpen={() => pushSettingsPage({ key: 'image-compress' })} />
+                  <ChatCompressSetting onOpen={() => pushSettingsPage({ key: 'chat-compress' })} />
                 </SubPage>
               )
             }
@@ -1241,6 +1265,11 @@ const ChatCompressSetting = ({ onOpen }: { onOpen: () => void }) => {
   )
 }
 
+/** 分组标题：数据管理里把中继、图片相关的开关收成两块 */
+const GroupTitle = ({ label, first }: { label: string; first?: boolean }) => (
+  <div className={clsx(styles.groupTitle, first && styles.groupTitleFirst)}>{label}</div>
+)
+
 /** 数据管理 → 始终同步最新消息 */
 const AlwaysSyncSetting = () => {
   const t = useTranslate()
@@ -1296,6 +1325,70 @@ const ServerModeSetting = () => {
         >
           <span className={styles.switchKnob} />
         </button>
+      }
+    />
+  )
+}
+
+const PHASE_KEY = {
+  sessions: 'settingsPullAllPhaseSessions',
+  scan: 'settingsPullAllPhaseScan',
+  files: 'settingsPullAllPhaseFiles',
+} as const
+
+/** 数据管理 → 把全部对话拉到本地：正文 + 附件，只有用户点了才跑 */
+const PullAllSetting = () => {
+  const t = useTranslate()
+  const servers = useRelay((state) => state.servers)
+  const syncServerId = useRelay((state) => state.syncServerId)
+  const running = usePullAll((state) => state.running)
+  const progress = usePullAll((state) => state.progress)
+  const result = usePullAll((state) => state.result)
+  const failed = usePullAll((state) => state.failed)
+  const start = usePullAll((state) => state.start)
+  if (servers.length === 0 || syncServerId === SYNC_DISABLED) {
+    return null
+  }
+  const percent =
+    progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0
+  const status: Status = running
+    ? {
+        key: 'settingsPullAllProgress',
+        params: {
+          phase: t(PHASE_KEY[progress?.phase ?? 'sessions']),
+          done: String(progress?.done ?? 0),
+          total: String(progress?.total ?? 0),
+          percent: String(percent),
+        },
+      }
+    : failed
+      ? { key: 'settingsPullAllFailed', error: true }
+      : result
+        ? {
+            key: 'settingsPullAllDone',
+            params: {
+              sessions: String(result.sessions.saved),
+              files: String(result.files.saved),
+              failed: String(result.sessions.failed + result.files.failed),
+            },
+          }
+        : null
+  return (
+    <SettingCell
+      icon={<IconDownloadOutline16 />}
+      label={t('settingsPullAll')}
+      status={status}
+      description={t('settingsPullAllDesc')}
+      action={
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          disabled={running}
+          onClick={() => void start()}
+        >
+          {running ? t('settingsPullAllRunning') : t('settingsPullAllAction')}
+        </Button>
       }
     />
   )

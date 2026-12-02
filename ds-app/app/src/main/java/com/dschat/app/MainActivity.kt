@@ -372,6 +372,9 @@ class MainActivity : Activity() {
      * 内容区 = 窗口 - 状态栏/刘海 - max(导航栏, 输入法)。
      * 内边距加在父容器上，WebView 尺寸随之变化，页面按 100% 高度布局，
      * 输入框自然被顶到键盘上方。
+     *
+     * 例外：前端把 `adjustResize` 切成 `adjustNothing` 时（侧边栏搜索就要求键盘只覆盖、
+     * 不挤压窗口），这里也不能再按 IME 加内边距，否则窗口不缩、内容照样被顶起来。
      */
     private fun applyWindowInsets(root: android.view.ViewGroup) {
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
@@ -379,7 +382,10 @@ class MainActivity : Activity() {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val bottom = maxOf(bars.bottom, ime.bottom)
+            val resize = (window.attributes.softInputMode and
+                WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST) ==
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            val bottom = if (resize) maxOf(bars.bottom, ime.bottom) else bars.bottom
             view.setPadding(bars.left, bars.top, bars.right, bottom)
             if (ime.bottom != lastImeBottom) {
                 lastImeBottom = ime.bottom
@@ -752,6 +758,12 @@ class MainActivity : Activity() {
                     if (enabled) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                     else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
                 )
+                // 模式变了要重新派发一次 insets：内边距的算法跟着模式走，
+                // 不重算的话键盘已经收起、窗口却还留着上一次的 IME 内边距
+                val content = findViewById<android.view.ViewGroup>(android.R.id.content)
+                if (content != null) {
+                    ViewCompat.requestApplyInsets(content)
+                }
             }
         }
 
