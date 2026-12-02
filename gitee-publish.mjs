@@ -34,10 +34,11 @@ if (!fs.existsSync(APK)) {
   process.exit(1)
 }
 
-const changelog = fs.readFileSync('CHANGELOG.md', 'utf8')
-const section = changelog.split('\n## ')[1] ?? ''
+const changelog = fs.readFileSync('CHANGELOG.md', 'utf8').replace(/\r\n/g, '\n')
+// 取第一个版本段的主体：文件本身以 `## 1.0.0` 开头，用 split('\n## ') 会错位到下一段
+const section = /^##[^\n]*\n([\s\S]*?)(?=\n##\s|$)/.exec(changelog)?.[1]?.trim() ?? ''
 const releaseBody = [
-  section.split('\n').slice(1).join('\n').trim(),
+  section,
   '',
   '---',
   '',
